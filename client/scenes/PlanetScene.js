@@ -3870,7 +3870,17 @@ rations, and your name on the manifest.
       if (ft.cropSpr) { ft.cropSpr.destroy(); ft.cropSpr = null; }
       return;
     }
-    const key = tex('farm.' + s.type);
+    const maturity = calendar.maturityDays();
+    let stage;
+    if (s.type === 'seeded') stage = 0;
+    else if (s.type === 'growing') stage = (s.growth || 0) < maturity / 2 ? 1 : 2;
+    else stage = 3;   // mature
+    let key;
+    try {
+      key = tex('crop.' + s.crop + '.' + stage);
+    } catch (_) {
+      key = tex('farm.' + s.type);   // unknown crop — old generic sprite
+    }
     if (!ft.cropSpr || !ft.cropSpr.active) {
       ft.cropSpr = this.add.image(px, py, key).setOrigin(0.5, 1);
       ft.cropSpr.setDepth(Math.floor(py / T) + 0.06);
