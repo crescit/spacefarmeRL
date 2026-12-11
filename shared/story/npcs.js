@@ -22,6 +22,7 @@
 const NPC_DATA = {
   nova: {
     id: 'nova',
+    birthday: { season: 0, day: 5 },
     name: 'Nova',
     title: '🤖 AI Botanist',
     emoji: '🤖',
@@ -92,6 +93,7 @@ const NPC_DATA = {
 
   luna: {
     id: 'luna',
+    birthday: { season: 0, day: 12 },
     name: 'Luna',
     title: '🌙 Comet Gazer',
     emoji: '🌙',
@@ -160,6 +162,7 @@ const NPC_DATA = {
 
   zephyr: {
     id: 'zephyr',
+    birthday: { season: 1, day: 3 },
     name: 'Zephyr',
     title: '🌬️ Solar Surfer',
     emoji: '🌬️',
@@ -225,6 +228,7 @@ const NPC_DATA = {
 
   vega: {
     id: 'vega',
+    birthday: { season: 1, day: 18 },
     name: 'Vega',
     title: '✨ Nebula Dweller',
     emoji: '✨',
@@ -292,6 +296,7 @@ const NPC_DATA = {
 
   quasar: {
     id: 'quasar',
+    birthday: { season: 1, day: 29 },
     name: 'Quasar',
     title: '🔧 Grumpy Mechanic',
     emoji: '🔧',
@@ -361,6 +366,7 @@ const NPC_DATA = {
 
   rhea: {
     id: 'rhea',
+    birthday: { season: 2, day: 7 },
     name: 'Rhea',
     title: '🏠 Tavern Keeper',
     emoji: '🏠',
@@ -429,6 +435,7 @@ const NPC_DATA = {
 
   astra: {
     id: 'astra',
+    birthday: { season: 2, day: 15 },
     name: 'Astra',
     title: '📚 Archivist',
     emoji: '📚',
@@ -496,6 +503,7 @@ const NPC_DATA = {
 
   orion: {
     id: 'orion',
+    birthday: { season: 2, day: 22 },
     name: 'Orion',
     title: '🔥 Plasma Farmer',
     emoji: '🔥',
@@ -561,6 +569,7 @@ const NPC_DATA = {
 
   comet: {
     id: 'comet',
+    birthday: { season: 3, day: 8 },
     name: 'Comet',
     title: '💫 Wandering Trader',
     emoji: '💫',
@@ -628,6 +637,7 @@ const NPC_DATA = {
 
   cora: {
     id: 'cora',
+    birthday: { season: 3, day: 30 },
     name: 'C.O.R.A.',
     title: '🤖 AI Mayor',
     emoji: '🤖',

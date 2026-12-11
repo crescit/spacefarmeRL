@@ -55,6 +55,7 @@ class Player extends Schema {
     this.heartEvents = {};   // npcId → highest friendship threshold event already shown
     this.marriedTo = '';    // npcId when married
     this.giftsGiven = {};    // npcId → count of gifts given (for event pacing)
+    this.giftWeek = {};      // npcId → gifts given this week ('__week' marks the current week)
     this.inventory = {};     // item → count (starter items granted in onJoin for new farmers)
     this.storage = {};           // chest contents (safe-kept harvests)
     this.shippingBin = {};       // Stardew shipping bin: items waiting for overnight payment
@@ -84,6 +85,7 @@ defineTypes(Player, {
   heartEvents: { map: 'number' },
   marriedTo: 'string',
   giftsGiven: { map: 'number' },
+  giftWeek: { map: 'number' },
   inventory: { map: 'number' },
   storage: { map: 'number' },  // chest storage at home (safe-kept items)
   shippingBin: { map: 'number' },  // Stardew shipping bin (items paid overnight)
@@ -664,6 +666,7 @@ class FarmRoom extends Room {
       lastTalkDay: map(player.lastTalkDay),
       heartEvents: map(player.heartEvents),
       giftsGiven: map(player.giftsGiven),
+      giftWeek: map(player.giftWeek),
       inventory: map(player.inventory),
       storage: map(player.storage),
       shippingBin: map(player.shippingBin),
@@ -733,6 +736,7 @@ class FarmRoom extends Room {
     fill(player.lastTalkDay, data.lastTalkDay);
     fill(player.heartEvents, data.heartEvents);
     fill(player.giftsGiven, data.giftsGiven);
+    fill(player.giftWeek, data.giftWeek);
     fill(player.inventory, data.inventory);
     fill(player.storage, data.storage);
     fill(player.animals, data.animals);
@@ -1306,6 +1310,18 @@ class FarmRoom extends Room {
     if (!player) return { ok: false, reason: 'no-player' };
     const npcId = data.npc, item = data.item;
     if (!npcId || !item) return { ok: false, reason: 'bad-params' };
+    // Weekly per-NPC gift limit: week = floor((day-1)/7); the map is reset
+    // whenever the week changes. '__week' tracks the current week number.
+    // Weekly cap only applies once the calendar is live (room built with a
+    // calendar — the bare test harness has none). week = floor((day-1)/7).
+    let week = null;
+    if (this.calendar && this.state.day >= 1) week = Math.floor((this.state.day - 1) / 7);
+    if (week !== null && player.giftWeek.get('__week') !== week) {
+      player.giftWeek.clear();
+      player.giftWeek.set('__week', week);
+    }
+    const weekCount = week === null ? 0 : (player.giftWeek.get(npcId) || 0);
+    if (week !== null && weekCount >= 2) return { ok: false, reason: 'gift-limit', npc: npcId };
     const inv = player.inventory;
     if (!inv.get(item) || inv.get(item) <= 0) return { ok: false, reason: 'no-item', npc: npcId };
     inv.set(item, inv.get(item) - 1);  // consume the item
@@ -1318,15 +1334,22 @@ class FarmRoom extends Room {
       delta += dishBonus;
       if (dishBonus >= 15) tier = 'loved';   // a strongly-loved dish reads as "loved"
     }
+    // Birthday bonus: on the NPC's birthday, loved/liked deltas are x8.
+    const npc = NPC_DATA[npcId];
+    const season = this.state.season ?? Math.floor((this.state.day - 1) / 30);
+    const dayInSeason = ((this.state.day - 1) % 30) + 1;
+    const isBirthday = !!(npc && npc.birthday && npc.birthday.season === season && npc.birthday.day === dayInSeason);
+    if (isBirthday && (tier === 'loved' || tier === 'liked')) delta *= 8;
     const cur = player.friendships.get(npcId) || 0;
     player.friendships.set(npcId, Math.max(0, Math.min(100, cur + delta)));
     player.giftsGiven.set(npcId, (player.giftsGiven.get(npcId) || 0) + 1);
+    if (week !== null) player.giftWeek.set(npcId, weekCount + 1);
     this._ledgerAdd(client.sessionId, { gifts: 1 });
     this._checkMilestones(client);
     const event = this.heartEvent(player, npcId);
     this.questEvent(client, { kind: 'gift', item });
     return { ok: true, npc: npcId, tier, delta, dishBonus, value: player.friendships.get(npcId),
-             event, item, remaining: inv.get(item) || 0 };
+             event, item, remaining: inv.get(item) || 0, birthday: isBirthday };
   }
 
   onTalk(client, data) {

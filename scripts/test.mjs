@@ -15,6 +15,7 @@ const offline = [
   'tests/verify_energy.mjs',
   'tests/verify_festival_day.mjs',
   'tests/verify_friendship.mjs',
+  'tests/verify_birthdays.mjs',
   'tests/verify_mechanics.mjs',
   'tests/verify_narrative.mjs',
   'tests/verify_narrative_stats.mjs',
