@@ -37,6 +37,7 @@ const ITEMS = {
   'seed-plasma-tomato':        { id: 'seed-plasma-tomato',       label: 'Plasma Tomato Seeds',        category: 'seed',     icon: 'item.seeds',        blurb: 'Packet of Plasma Tomato seeds for colony rows.',  sell: 0 },
   'seed-nebula-pepper':        { id: 'seed-nebula-pepper',       label: 'Nebula Pepper Seeds',        category: 'seed',     icon: 'item.seeds',        blurb: 'Packet of Nebula Pepper seeds for colony rows.',  sell: 0 },
   'seed-glow-kelp':        { id: 'seed-glow-kelp',       label: 'Glow Kelp Seeds',        category: 'seed',     icon: 'item.seeds',        blurb: 'Packet of Glow Kelp seeds for colony rows.',  sell: 0 },
+  'sprinkler':             { id: 'sprinkler',            label: 'Sprinkler',              category: 'material', icon: 'item.tech-part',    blurb: 'Colony irrigation rig that waters the four neighbours overnight.', sell: 0 },
   'hoe':              { id: 'hoe',              label: 'Hoe',                category: 'tool',     icon: 'item.hoe',              blurb: 'Tilling blade for breaking colony soil.',          sell: 0 },
   'watering':         { id: 'watering',         label: 'Watering Can',       category: 'tool',     icon: 'item.watering',         blurb: 'Can for watering young colony crops.',             sell: 0 },
   'pickaxe':          { id: 'pickaxe',          label: 'Pickaxe',            category: 'tool',     icon: 'item.pickaxe',          blurb: 'Mining pick for shafts and ore seams.',            sell: 0 },

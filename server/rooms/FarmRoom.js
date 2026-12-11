@@ -116,11 +116,12 @@ class Tile extends Schema {
     this.growthDay = 0;
     this.watered = false;
     this.debris = '';   // '' | 'rock' | 'weed'
+    this.sprinkler = false;
   }
 }
 defineTypes(Tile, {
   x: 'number', y: 'number', type: 'string', crop: 'string',
-  growthDay: 'number', watered: 'boolean', debris: 'string'
+  growthDay: 'number', watered: 'boolean', debris: 'string', sprinkler: 'boolean'
 });
 
 class FarmPlot extends Schema {
@@ -296,6 +297,8 @@ const GAME_ACTIONS = Object.freeze([
   { type: 'claimFestival', handler: 'onClaimFestival', reply: true },
   { type: 'contact', handler: 'onContact', reply: true },
   { type: 'ship', handler: 'onShip', reply: true },
+  { type: 'place', handler: 'onPlaceSprinkler', reply: true },
+  { type: 'craft', handler: 'onCraft', reply: true },
 ]);
 const GAME_ACTION_BY_TYPE = new Map(GAME_ACTIONS.map((action) => [action.type, action]));
 
@@ -1168,6 +1171,7 @@ class FarmRoom extends Room {
       return { ok: false, reason: 'debris', energy: player.energy };
     }
     if (!(tile && tile.type === 'empty')) return { ok: false, reason: 'bad-tile' };
+    if (tile.sprinkler) return { ok: false, reason: 'sprinkler' };
     const tool = this._requireTool(player, 'hoe', 'need-hoe');
     if (!tool.ok) return tool;
     const gate = this._spendEnergy(player, 'till');
@@ -1208,6 +1212,45 @@ class FarmRoom extends Room {
     let binValue = 0;
     player.shippingBin.forEach((count, item) => { binValue += (SELL_PRICES[item] || 0) * count; });
     return { ok: true, item: data.item, qty, binValue };
+  }
+
+  // ── Crafting (the workshop): sprinklers from raw ore. ──
+  // recipe 'sprinkler' — 2 nickel-iron + 1 silicon-carbide → 1 sprinkler.
+  onCraft(client, data) {
+    this._tickClock(client);  // a moment of the day passes
+    const player = this.state.players.get(client.sessionId);
+    if (!player) return { ok: false, reason: 'no-player' };
+    const recipe = data && data.recipe ? data.recipe : null;
+    if (recipe !== 'sprinkler') return { ok: false, reason: 'unknown-recipe', recipe: recipe || null };
+    const inv = player.inventory;
+    const need = [['nickel-iron', 2], ['silicon-carbide', 1]];
+    for (const [item, count] of need) {
+      if ((inv.get(item) || 0) < count) return { ok: false, reason: 'need-ingredients', missing: item, have: inv.get(item) || 0, need: count };
+    }
+    for (const [item, count] of need) inv.set(item, (inv.get(item) || 0) - count);
+    const have = inv.get('sprinkler') || 0;
+    inv.set('sprinkler', have + 1);
+    this.questEvent(client, { kind: 'craft', recipe: 'sprinkler' });
+    return { ok: true, recipe: 'sprinkler', item: 'sprinkler', have: have + 1 };
+  }
+
+  // ── Place a sprinkler on an empty, debris-free tile. ──
+  // Consumes one 'sprinkler' item; the tile itself is not tilled or seeded.
+  onPlaceSprinkler(client, data) {
+    this._tickClock(client);  // a moment of the day passes
+    const farm = this.state.farms.get(client.sessionId);
+    const tile = farm?.tiles.find(t => t.x === data.tileX && t.y === data.tileY);
+    const player = this.state.players.get(client.sessionId);
+    if (!player) return { ok: false, reason: 'no-player' };
+    if (!tile) return { ok: false, reason: 'bad-tile' };
+    if (tile.type !== 'empty' || tile.debris !== '') return { ok: false, reason: 'bad-tile' };
+    if (tile.sprinkler) return { ok: false, reason: 'already-sprinkler' };
+    const have = player.inventory.get('sprinkler') || 0;
+    if (have < 1) return { ok: false, reason: 'need-item', have, need: 1 };
+    player.inventory.set('sprinkler', have - 1);
+    tile.sprinkler = true;
+    this.questEvent(client, { kind: 'place', item: 'sprinkler', tileX: tile.x, tileY: tile.y });
+    return { ok: true, item: 'sprinkler', tileX: tile.x, tileY: tile.y, have: have - 1 };
   }
 
   // ── Supply Depot: buy items with credits. The shop's shelf is honest — the
@@ -1484,6 +1527,21 @@ class FarmRoom extends Room {
         }
       });
     }
+    // Sprinklers water their four orthogonal seeded/growing neighbours — applies
+    // after the rain block, so the irrigation holds through tonight's growth.
+    this.state.farms.forEach((farm) => {
+      if (!farm || !farm.tiles) return;
+      for (const tile of farm.tiles) {
+        if (!tile.sprinkler) continue;
+        for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+          const nx = tile.x + dx, ny = tile.y + dy;
+          const neighbour = farm.tiles.find(t => t.x === nx && t.y === ny);
+          if (neighbour && (neighbour.type === 'seeded' || neighbour.type === 'growing')) {
+            neighbour.watered = true;
+          }
+        }
+      }
+    });
     this.state.players.forEach((p, sessionId) => {
       if (!p) return;
       // Stamina, not a tax. Resting returns STAMINA_REST_RATE toward your

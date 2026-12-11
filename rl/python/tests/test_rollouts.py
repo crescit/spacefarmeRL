@@ -71,7 +71,7 @@ class RolloutTests(unittest.TestCase):
             self.assertEqual(replay_trajectory(path)["steps"], 2)
 
     def test_action_labels_cover_engine_surface(self):
-        self.assertEqual(len(ACTION_LABELS), 27)
+        self.assertEqual(len(ACTION_LABELS), 29)
         self.assertIn("advance", ACTION_LABELS)
         self.assertIn("equip", ACTION_LABELS)
         self.assertIn("fillWater", ACTION_LABELS)

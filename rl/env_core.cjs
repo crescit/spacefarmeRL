@@ -52,6 +52,7 @@ const ITEMS = [
   'asteroid-dust', 'nickel-iron', 'silicon-carbide', 'void-diamond',
   'cooked-food', 'tech-part', 'starlight-crystal', 'exotic-seed', 'space-feather',
   'data-crystal', 'rare-mineral', 'weeds', 'flowers',
+  'sprinkler',
   'seed-space-wheat', 'seed-star-berry', 'seed-moon-melon', 'seed-plasma-tomato', 'seed-nebula-pepper', 'seed-glow-kelp',
 ];
 const TILE_STATE = { empty: 0, tilled: 1, seeded: 2, growing: 3, mature: 4 };
@@ -301,6 +302,8 @@ function toolArgsToNative(name, args = {}) {
   if (name === 'equip') return { type: 'equip', tool: String(a.tool || '') };
   if (name === 'fill_water') return { type: 'fillWater' };
   if (name === 'upgrade_tool') return { type: 'upgradeTool', tool: String(a.tool || 'hoe') };
+  if (name === 'place') return { type: 'place', tileX: Number(a.x), tileY: Number(a.y) };
+  if (name === 'craft') return { type: 'craft', recipe: String(a.recipe || 'sprinkler') };
   if (name === 'till' || name === 'water' || name === 'harvest') {
     return { type: name, tileX: Number(a.x), tileY: Number(a.y) };
   }
@@ -343,6 +346,8 @@ const ACTION_DEFINITIONS = Object.freeze({
   till: actionDefinition('Till one empty tile with the equipped hoe.', coordParameters),
   sell: actionDefinition('Sell owned inventory at the fixed market price.', { type: 'object', additionalProperties: false, properties: { item: { type: 'string', enum: SALEABLE }, quantity: { type: 'integer', minimum: 1 } }, required: ['item', 'quantity'] }),
   ship: actionDefinition('Ship owned inventory to the shipping bin; paid out on the next day advance.', { type: 'object', additionalProperties: false, properties: { item: { type: 'string', enum: SALEABLE }, quantity: { type: 'integer', minimum: 1 } }, required: ['item', 'quantity'] }),
+  place: actionDefinition('Place a sprinkler on an empty, debris-free tile; waters the four orthogonal seeded or growing neighbours overnight.', coordParameters),
+  craft: actionDefinition('Craft a sprinkler from 2 nickel-iron and 1 silicon-carbide.', { type: 'object', additionalProperties: false, properties: { recipe: { type: 'string', enum: ['sprinkler'] } }, required: ['recipe'] }),
   order: actionDefinition('Place a funded Grand Exchange order. Sell orders require owned inventory; buy orders require credits. Unmatched orders earn nothing and do not advance sell quests.', { type: 'object', additionalProperties: false, properties: { data: { type: 'object', additionalProperties: false, properties: { item: { type: 'string' }, quantity: { type: 'integer', minimum: 1 }, price: { type: 'number', exclusiveMinimum: 0 }, type: { type: 'string', enum: ['buy', 'sell'] } }, required: ['item', 'quantity', 'price', 'type'] } }, required: ['data'] }),
   buy: actionDefinition('Buy an item from the supply depot at the fixed shop price.', { type: 'object', additionalProperties: false, properties: { item: { type: 'string', enum: Object.keys(SHOP_PRICES) }, quantity: { type: 'integer', minimum: 1 } }, required: ['item', 'quantity'] }),
   gift: actionDefinition('Give one owned item to a townsperson; affinity changes friendship.', { type: 'object', additionalProperties: false, properties: { npc: { type: 'string', enum: NPC_IDS }, item: { type: 'string' } }, required: ['npc', 'item'] }),
@@ -381,7 +386,7 @@ const DEFAULT_REWARD = {
   successBonus: 50,      // task goal achieved → episode ends
 };
 const clockedActions = new Set([
-  'plant', 'water', 'harvest', 'till', 'sell', 'ship', 'order', 'buy', 'gift',
+  'plant', 'water', 'harvest', 'till', 'sell', 'ship', 'place', 'craft', 'order', 'buy', 'gift',
   'talk', 'propose', 'buyAnimal', 'feedAnimal', 'fish', 'mine', 'cook',
   'deposit', 'withdraw', 'upgradeTool', 'equip', 'fillWater', 'claimFestival',
 ]);
@@ -809,6 +814,14 @@ class FarmEnv {
         return ok
           ? `You set ${action.item || 'goods'}${action.quantity ? ` x${action.quantity}` : ''} into the shipping bin; the colony will pay overnight. Nothing leaves your hands today.`
           : `The bin refuses that — or you no longer hold it.`;
+      case 'place':
+        return ok
+          ? `You set the sprinkler down${place}; the hidden roots drink tonight, and the four neighbours wake moist.`
+          : `The sprinkler refuses that spot — or you no longer hold one.`;
+      case 'craft':
+        return ok
+          ? `You fold two nickel-iron plates and one silicon-carbide into a sprinkler; it hums in your hands.`
+          : `The workshop refuses — you lack the ore (2 nickel-iron + 1 silicon-carbide).`;
       case 'buyAnimal':
         return ok
           ? `A ${action.species || 'creature'} joins the pasture; the colony is one animal richer and one promise deeper.`

@@ -25,6 +25,8 @@ ACTION_LABELS = (
     "upgradeTool", "equip", "fillWater", "claimFestival",
     "contact",
     "ship",
+    "place",
+    "craft",
 )
 ANIMALS = ("chicken", "cow", "sheep")
 TOOLS_ORDER = ("", "hoe", "watering", "pickaxe", "rod")
@@ -202,6 +204,11 @@ class MacroActionCodec:
                 crops = {0: "space-wheat", 1: "star-berry", 2: "nebula-pepper", 3: "glow-kelp"}
                 native["crop"] = crops.get(int(obs.get("season", 0)), "space-wheat")
             return native
+        if action == "place":
+            x, y = self._tile(obs, {0})
+            return {"type": "place", "tileX": x, "tileY": y}
+        if action == "craft":
+            return {"type": "craft", "recipe": "sprinkler"}
         if action in {"sell", "ship"}:
             item = next((name for name in self.saleable if self._count(obs, name) > 0), "space-wheat")
             return {"type": action, "item": item, "quantity": 1}
@@ -293,6 +300,8 @@ class MacroActionCodec:
         allowed["harvest"] = int(4 in grid and equipped == "")
         allowed["sell"] = int(any(self._count(obs, name) > 0 for name in self.saleable))
         allowed["ship"] = int(any(self._count(obs, name) > 0 for name in self.saleable))
+        allowed["place"] = int(self._count(obs, "sprinkler") > 0 and 0 in grid and float(obs.get("energy", 0)) > 0)
+        allowed["craft"] = int(self._count(obs, "nickel-iron") >= 2 and self._count(obs, "silicon-carbide") >= 1)
         allowed["buy"] = int(float(obs.get("credits", 0)) >= 5)
         allowed["fish"] = int(energy >= 10 and equipped == "rod")
         allowed["mine"] = int(energy >= 5 and equipped == "pickaxe")
