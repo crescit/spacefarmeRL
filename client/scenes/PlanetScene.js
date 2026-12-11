@@ -212,6 +212,8 @@ const NPCS = Object.values(NPC_DATA).map(n => ({
 }));
 
 import { tex, texAt, resolveKey } from '../systems/AssetTheme.js';
+import { layoutGrid, hitTest, tooltip } from '../systems/InventoryGrid.js';
+import { itemInfo } from '../systems/ItemCatalog.js';
 
 // ground variant name → texture key (resolved through the active theme)
 // entries accept optional (x,y) so a role can carry per-position variation.
@@ -1308,16 +1310,22 @@ class PlanetScene extends Phaser.Scene {
     //    are tap targets (mobile) AND 1-5 keys (desktop); _renderBackpack() fills
     //    the dynamic rows below the static title/close. ──
     this.backpackPanel = this.add.container(width / 2, height / 2).setDepth(1012).setScrollFactor(0).setVisible(false);
-    const bkBg = this.add.rectangle(0, 0, 480, 420, 0x070714, 0.96).setStrokeStyle(3, 0x67e1cd);
-    const bkTitle = this.add.text(0, -178, 'BACKPACK - TOOLS & CARGO', {
-      fontFamily: "system-ui, 'Segoe UI', 'Trebuchet MS', sans-serif", fontSize: '14px', color: '#9dffec',
+    const bkBg = this.add.rectangle(0, 0, 480, 600, 0x070714, 0.96).setStrokeStyle(3, 0x67e1cd);
+    const bkTitle = this.add.text(0, -260, 'PACK', {
+      fontFamily: "system-ui, 'Segoe UI', 'Trebuchet MS', sans-serif", fontSize: '16px', color: '#9dffec', fontStyle: 'bold',
     }).setOrigin(0.5);
-    const bkClose = this.add.text(0, 196, '[1-5] EQUIP    [SPACE/B] CLOSE', {
+    const bkClose = this.add.text(0, 270, '[1-5] EQUIP    [ESC/I] CLOSE', {
       fontFamily: "system-ui, 'Segoe UI', 'Trebuchet MS', sans-serif", fontSize: '12px', color: '#f7d698',
     }).setOrigin(0.5);
     this.backpackPanel.add([bkBg, bkTitle, bkClose]);
     this.backpackTitle = bkTitle;
     this._backpackDynamic = [];
+    this._backpackTab = 'all';
+    this._backpackLayout = null;
+    this._backpackTooltip = null;
+    this._backpackSlotObjects = [];
+    this._backpackGridY = 96;
+    this._backpackTapWired = false;
 
     // ── Smithy (Slice 4) — spend credits to upgrade each tool's tier. Rows are
     //    tap targets (mobile) AND 1-4 keys (desktop); _renderSmithy() fills the
@@ -3129,7 +3137,7 @@ rations, and your name on the manifest.
         const rowTools = ['', 'hoe', 'watering', 'pickaxe', 'rod'];
         const rowKeys = [this.oneKey, this.twoKey, this.threeKey, this.fourKey, this.fiveKey];
         rowKeys.forEach((k, i) => { if (k && Phaser.Input.Keyboard.JustDown(k)) this.equipTool(rowTools[i]); });
-        if (Phaser.Input.Keyboard.JustDown(this.spaceKey) || Phaser.Input.Keyboard.JustDown(this.escKey)) this.closeAllPanels();
+        if (Phaser.Input.Keyboard.JustDown(this.spaceKey) || Phaser.Input.Keyboard.JustDown(this.escKey) || Phaser.Input.Keyboard.JustDown(this.iKey)) this.closeAllPanels();
       }
       // ── Smithy: keys 1-4 upgrade a tool (same ladder the tap rows use). ──
       if (this.showingSmithy) {
@@ -3241,7 +3249,10 @@ rations, and your name on the manifest.
       setReducedMotion(next);
       this.showToast(`Reduced motion ${next ? 'ON' : 'OFF'}`);
     }
-    if (Phaser.Input.Keyboard.JustDown(this.iKey)) this.openShop();
+    if (Phaser.Input.Keyboard.JustDown(this.iKey)) {
+      if (this.showingBackpack) this.closeAllPanels();
+      else this.openBackpack();
+    }
     if (Phaser.Input.Keyboard.JustDown(this.uKey)) this.openSmithy();
     if (Phaser.Input.Keyboard.JustDown(this.vKey)) this.claimFestival();
     if (this.qKey && Phaser.Input.Keyboard.JustDown(this.qKey)) this.toggleQuestLog();
@@ -5032,6 +5043,23 @@ rations, and your name on the manifest.
     this.showingBackpack = true;
     this.backpackPanel.setVisible(true);
     this._renderBackpack();
+    if (!this._backpackTapWired) {
+      this._backpackTapWired = true;
+      // Scene-level pointerdown hit test — same two-path convention ColonyHub uses:
+      // object handlers fire first; the scene path fires only when the tap did NOT
+      // resolve to a slot object (guard via `over`), so touch taps still land on slots.
+      this.input.on('pointerdown', (pointer, over) => {
+        if (!this.showingBackpack || !this.backpackPanel || !this.backpackPanel.visible) return;
+        const ol = over || [];
+        for (const s of this._backpackSlotObjects) if (ol.indexOf(s) !== -1) return;
+        const layout = this._backpackLayout;
+        if (!layout) return;
+        const px = pointer.x - this.backpackPanel.x;
+        const py = pointer.y - this.backpackPanel.y;
+        const slot = hitTest(layout, px - (-layout.width / 2), py - this._backpackGridY);
+        if (slot) this._showBackpackTooltip(slot);
+      });
+    }
     if (this.audio) this.audio.sfx('menu', { volume: 0.3 });
   }
 
@@ -5103,8 +5131,9 @@ rations, and your name on the manifest.
     if (!this.backpackPanel) return;
     for (const d of this._backpackDynamic) d.destroy();
     this._backpackDynamic = [];
+    this._backpackSlotObjects = [];
     const equipped = this.equipped || '';
-    const rowH = 54, rowGap = 6, topY = -120;
+    const rowH = 54, rowGap = 6, topY = -220;
     const defs = [
       { id: '',      label: 'HANDS',       sub: 'harvest ripe crops · talk to townsfolk' },
       { id: 'hoe',     label: 'HOE',            sub: 'till soil · ' + this._tierName('hoe') },
@@ -5129,24 +5158,82 @@ rations, and your name on the manifest.
       this.backpackPanel.add([rect, name, hint]);
       this._backpackDynamic.push(rect, name, hint);
     });
-    // cargo readout — everything you carry, from the authoritative inventory
+    // category tabs — All / Crops / Fish / Ore / Goods (goods = everything not crop/fish/ore)
+    const tabY = 48;
+    const activeTab = this._backpackTab || 'all';
+    const tabs = [
+      { id: 'all',   label: 'All' },
+      { id: 'crop',  label: 'Crops' },
+      { id: 'fish',  label: 'Fish' },
+      { id: 'ore',   label: 'Ore' },
+      { id: 'goods', label: 'Goods' },
+    ];
+    tabs.forEach((tab, i) => {
+      const tx = (i - 2) * 92;
+      const active = activeTab === tab.id;
+      const rect = this.add.rectangle(tx, tabY, 86, 26, active ? 0x244154 : 0x132432, 0.98)
+        .setStrokeStyle(active ? 1.6 : 1, active ? 0x67e1cd : 0x2c3c50)
+        .setInteractive({ useHandCursor: true });
+      rect.on('pointerdown', () => { this._backpackTab = tab.id; this._renderBackpack(); });
+      const label = this.add.text(tx, tabY, tab.label, {
+        ...f, fontSize: '12px', color: active ? '#9dffec' : '#e8ecff', fontStyle: 'bold',
+      }).setOrigin(0.5);
+      this.backpackPanel.add([rect, label]);
+      this._backpackDynamic.push(rect, label);
+    });
+
+    // inventory grid — ui.slot frames + tex(icon) + counts, positioned relative to the panel
     const inv = this.inventory || {};
-    const ITEM_LABEL = {
-      'space-wheat': 'wheat', 'star-berry': 'star-berry', 'moon-melon': 'melon',
-      'plasma-tomato': 'plasma tomato', 'nebula-pepper': 'nebula pepper', 'glow-kelp': 'glow kelp',
-      'moonfish': 'moonfish', 'stardust-salmon': 'salmon', 'comet-trout': 'trout', 'nebula-marlin': 'marlin',
-      'egg': 'egg', 'milk': 'milk', 'wool': 'wool',
-      'asteroid-dust': 'asteroid dust', 'nickel-iron': 'nickel-iron', 'silicon-carbide': 'silicon carbide',
-      'void-diamond': 'void diamond', 'stardust-crystal': 'stardust crystal',
-      'tech-part': 'tech part', 'cooked-food': 'cooked food', 'seeds': 'seeds',
-    };
-    const parts = Object.keys(inv).filter(k => (inv[k] || 0) > 0).map(k => `${ITEM_LABEL[k] || k} ×${inv[k]}`);
-    const cargo = this.add.text(0, 152, 'CARGO  ·  ' + (parts.length ? parts.join('   ') : 'empty — plant a field!'), {
-      fontFamily: "system-ui, 'Segoe UI', sans-serif", fontSize: '12px', color: '#a9d9d0',
-      align: 'center', wordWrap: { enable: true, width: 440 },
+    let gridInv = inv, filter = null;
+    if (activeTab === 'goods') {
+      const sub = {};
+      for (const k of Object.keys(inv)) {
+        if ((inv[k] || 0) > 0) {
+          const cat = itemInfo(k).category;
+          if (cat !== 'crop' && cat !== 'fish' && cat !== 'ore') sub[k] = inv[k];
+        }
+      }
+      gridInv = sub;
+    } else if (activeTab !== 'all') {
+      filter = activeTab;
+    }
+    const layout = layoutGrid(gridInv, { cols: 9, rows: 2, cell: 44, gap: 6, filter });
+    this._backpackLayout = layout;
+    const gridY = this._backpackGridY;
+    const gridOriginX = -layout.width / 2;
+    for (const slot of layout.slots) {
+      const cx = slot.x + slot.w / 2 + gridOriginX;
+      const cy = gridY + slot.y + slot.h / 2;
+      const frame = this.add.image(cx, cy, tex('ui.slot'));
+      frame.setInteractive({ useHandCursor: true });
+      frame.on('pointermove', () => this._showBackpackTooltip(slot));
+      frame.on('pointerdown', () => this._showBackpackTooltip(slot));
+      this._backpackSlotObjects.push(frame);
+      this.backpackPanel.add(frame);
+      this._backpackDynamic.push(frame);
+      if (slot.id) {
+        const icon = this.add.image(cx, cy, tex(slot.icon));
+        icon.setInteractive({ useHandCursor: true });
+        icon.on('pointermove', () => this._showBackpackTooltip(slot));
+        icon.on('pointerdown', () => this._showBackpackTooltip(slot));
+        const count = this.add.text(cx + 16, cy + 15, String(slot.count), {
+          ...f, fontSize: '11px', color: '#f7d698', fontStyle: 'bold',
+        }).setOrigin(1, 1);
+        this.backpackPanel.add([icon, count]);
+        this._backpackDynamic.push(icon, count);
+      }
+    }
+    const tip = this.add.text(0, gridY + layout.height + 10, 'hover a slot for its details', {
+      ...f, fontSize: '11px', color: '#a9d9d0', align: 'center', wordWrap: { enable: true, width: 440 },
     }).setOrigin(0.5, 0);
-    this.backpackPanel.add(cargo);
-    this._backpackDynamic.push(cargo);
+    this.backpackPanel.add(tip);
+    this._backpackDynamic.push(tip);
+    this._backpackTooltip = tip;
+  }
+
+  // Tooltip line under the grid — shows the hovered slot's details (label ×count · sell CR + blurb).
+  _showBackpackTooltip(slot) {
+    if (this._backpackTooltip) this._backpackTooltip.setText(tooltip(slot) || 'empty slot');
   }
 
   // ── Smithy: per-tool upgrades for credits (Slice 4). Rows are tap-friendly
