@@ -22,6 +22,8 @@ import { questView, questChip, QUESTS, QUEST_ORDER, rewardLine } from '../system
 import { calendar, SEASON_NAMES, DAYS_PER_SEASON } from '../systems/CalendarService.js';
 import { schemaEntries } from '../systems/NetworkSystem.js';
 import { clockLabel, dateLabel, isLate } from '../systems/Clock.js';
+import { buildHotbar, slotForKey, scroll, slotAction } from '../systems/Hotbar.js';
+import { itemInfo } from '../systems/ItemCatalog.js';
 import {
   MAP_W, MAP_H, ground, blocks, BUILDINGS, DECOR, NPC_POS,
   PLAYER_START, fenceSpans, FENCE_Y_EXPORT,
@@ -213,7 +215,6 @@ const NPCS = Object.values(NPC_DATA).map(n => ({
 
 import { tex, texAt, resolveKey } from '../systems/AssetTheme.js';
 import { layoutGrid, hitTest, tooltip } from '../systems/InventoryGrid.js';
-import { itemInfo } from '../systems/ItemCatalog.js';
 
 // ground variant name → texture key (resolved through the active theme)
 // entries accept optional (x,y) so a role can carry per-position variation.
@@ -299,6 +300,10 @@ class PlanetScene extends Phaser.Scene {
     this._reckSeq = 0;    // SF62 — token for queued reckonings
     // SF51 'Companion Corridor' — the live agent day screen starts closed
     this.showingCorridor = false;
+    this._hotbarIndex = 0;      // selected hotbar slot (0-9)
+    this._invSig = '';          // inventory signature last baked into the bar
+    this._hotbarSlots = [];     // per-slot Phaser objects (frame/icon/count)
+    this._hotbarData = [];      // slotAction data from buildHotbar
     this._prevQuestId = null;    // last-seen current quest → drives the "quest complete" banner
     this._arcDoneFired = false;  // ending banner fires once
     this.playerDir = 'front';
@@ -870,6 +875,12 @@ class PlanetScene extends Phaser.Scene {
     this.threeKey = this.input.keyboard.addKey('THREE');
     this.fourKey = this.input.keyboard.addKey('FOUR');
     this.fiveKey = this.input.keyboard.addKey('FIVE');
+    // ── Hotbar keys: 6..9 and 0 (keys 1-5 stay on the backpack/dialogue) ──
+    this.sixKey = this.input.keyboard.addKey('SIX');
+    this.sevenKey = this.input.keyboard.addKey('SEVEN');
+    this.eightKey = this.input.keyboard.addKey('EIGHT');
+    this.nineKey = this.input.keyboard.addKey('NINE');
+    this.zeroKey = this.input.keyboard.addKey('ZERO');
     this.fKey = this.input.keyboard.addKey('F');
     this.fishKey = this.input.keyboard.addKey('J');
     // ── ranch pasture — helmet animals render in a pen near the farm, and
@@ -1116,7 +1127,91 @@ class PlanetScene extends Phaser.Scene {
     this.questChip = this.add.text(24, 18, '', {
       ...f, fontSize: '12px', color: '#d5f4e8', stroke: '#061015', strokeThickness: 3,
     }).setOrigin(0, 0).setDepth(1000); screenFix.push(this.questChip);
+    // ── Colony hotbar: bottom-center strip of 10 slots, always visible.
+    //    ui.slot frames (ui.slot_sel when selected), item icons + counts. ──
+    const hotY = height - 84;
+    const slotW = 46;
+    this.hotbar = this.add.container(width / 2, hotY).setDepth(1001).setScrollFactor(0);
+    this._hotbarSlots = [];
+    for (let i = 0; i < 10; i++) {
+      const sx = (i - 4.5) * slotW;
+      const frame = this.add.image(sx, 0, tex('ui.slot')).setScrollFactor(0).setDepth(1001).setInteractive();
+      frame.on('pointerdown', () => this._selectHotbarSlot(i));
+      const icon = this.add.image(sx, -2, tex('item.unknown')).setScrollFactor(0).setDepth(1002);
+      const count = this.add.text(sx + 16, 14, '', {
+        ...f, fontSize: '11px', color: '#f8d797', stroke: '#061015', strokeThickness: 2,
+      }).setOrigin(1, 1).setScrollFactor(0).setDepth(1002);
+      this.hotbar.add([frame, icon, count]);
+      this._hotbarSlots.push({ frame, icon, count });
+    }
+    this._invSig = '';
+    this._refreshHotbar();
+    // mouse wheel scrolls the hotbar selection
+    this.input.on('wheel', (pointer, objs, dx, dy) => {
+      if (this._panelsOpen()) return;
+      this._hotbarIndex = scroll(this._hotbarIndex, dy > 0 ? 1 : -1);
+      this._refreshHotbar();
+    });
     screenFix.forEach(o => o.setScrollFactor(0));
+  }
+  // ── Colony hotbar helpers ─────────────────────────────────────
+  // true when any panel/dialogue/menu is open — hotbar keys must not fire.
+  _panelsOpen() {
+    return this.inAlienContact || this.inDialogue || this.showingGE || this.showingShop
+      || this.showingRanch || this.showingChest || this.showingQuests || this.showingRecipes
+      || this.showingHub || this.showingBackpack || this.showingSmithy || this.showingCorridor
+      || this.showingReckoning || this.showingShip || this.cropMenu || this.eventQueue;
+  }
+  // rebuild the 10 slots from the current inventory signature
+  _refreshHotbar() {
+    const slots = buildHotbar(this.inventory || {}, []);
+    this._hotbarData = slots;
+    for (let i = 0; i < 10; i++) {
+      const s = this._hotbarSlots[i];
+      const sel = i === this._hotbarIndex;
+      s.frame.setTexture(tex(sel ? 'ui.slot_sel' : 'ui.slot'));
+      const slot = slots[i];
+      if (slot.kind === 'empty') {
+        s.icon.setVisible(false);
+        s.count.setText('');
+        continue;
+      }
+      const iconId = slot.kind === 'tool' ? (slot.id || 'unknown') : slot.id;
+      s.icon.setTexture(tex(`item.${iconId}`)).setVisible(true);
+      s.count.setText(slot.kind === 'item' ? String(slot.count || 0) : '');
+    }
+  }
+  // select a slot and fire its action (equip / seeds / hold)
+  _selectHotbarSlot(i) {
+    this._hotbarIndex = i;
+    this._refreshHotbar();
+    if (this._panelsOpen()) return; // panels keep their own handling
+    const slot = this._hotbarData[i];
+    const action = slotAction(slot);
+    if (!action) return;
+    if (action.type === 'equip') {
+      this.equipTool(action.tool);
+    } else if (action.type === 'selectSeed') {
+      this._selectSeed();
+    } else if (action.type === 'hold') {
+      const info = itemInfo(action.item);
+      this.showToast(`Holding ${info ? info.label : action.item}.`);
+    }
+  }
+  // open the existing crop-menu path used when planting (farm tile under/ahead)
+  _selectSeed() {
+    const ptx = Math.floor(this.playerSpr.x / T);
+    const pty = Math.floor(this.playerSpr.y / T);
+    const facing = { front: [0, 1], back: [0, -1], left: [-1, 0], right: [1, 0] }[this.playerDir] || [0, 1];
+    const ft = this.farmTiles.find(f => f.x === ptx && f.y === pty)
+      || this.farmTiles.find(f => f.x === ptx + facing[0] && f.y === pty + facing[1]);
+    if (ft && this.inventory.seeds > 0) {
+      this._cropMenu(ft);              // same crop-menu path as handleTileAction('tilled')
+    } else if (!ft) {
+      this.showToast('No farm tile in reach — stand on or face a farm tile.');
+    } else {
+      this.showToast('Out of seeds — Supply Depot sells more.');
+    }
   }
   buildDialogue(width, height) {
     const bw = width - 96, bh = 158, cx = width / 2, cy = height - 92;
@@ -3188,6 +3283,20 @@ rations, and your name on the manifest.
       return;
     }
 
+    // ── Hotbar: keys 1-0 select a slot (only when no panel/dialogue is open).
+    //    Slots 1-5 fire the same actions as the HUD tools; 6-0 pick the seeds /
+    //    owned items. Panels (handled above) keep their own 1-5 bindings. ──
+    const numKeys = [this.oneKey, this.twoKey, this.threeKey, this.fourKey, this.fiveKey,
+      this.sixKey, this.sevenKey, this.eightKey, this.nineKey, this.zeroKey];
+    if (!this.cropMenu && !this.eventQueue && !this.inDialogue && !this._panelsOpen()) {
+      for (let i = 0; i < 10; i++) {
+        const k = numKeys[i];
+        if (k && Phaser.Input.Keyboard.JustDown(k)) {
+          this._selectHotbarSlot(i);   // slotForKey('1'..'0') maps directly to index i
+        }
+      }
+    }
+
     // ── movement (axis-separated collision) ──
     let dx = 0, dy = 0;
     if (this.wasd.W.isDown || this.cursors.up.isDown) { dy = -this.playerSpeed; this.playerDir = 'back'; }
@@ -3734,6 +3843,12 @@ rations, and your name on the manifest.
           this.questPlate.width = Math.max(160, Math.min(wMax, chip.length * 6.2 + 36));
         }
       }
+    }
+    // ── Hotbar rebuild: only when the inventory signature changes ──
+    const invSig = JSON.stringify(this.inventory || {});
+    if (invSig !== this._invSig) {
+      this._invSig = invSig;
+      this._refreshHotbar();
     }
   }
 

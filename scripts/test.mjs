@@ -33,6 +33,7 @@ const offline = [
   'tests/verify_message_registry.mjs',
   'tests/verify_spectator.mjs',
   'tests/verify_ship.mjs',
+  'tests/verify_hotbar_wired.mjs',
   'tests/verify_art_crops.mjs',
   'tests/verify_art_icons.mjs',
   'tests/verify_art_ui.mjs',
