@@ -43,6 +43,52 @@ export const THEME = {
     cliff: 'tile.cliff',
     forest: 'tile.forest',
   },
+  // SF90-SF94 playable art: crop growth stages, item icons, hotbar UI
+  crop: {
+    'space-wheat': ['crop.space-wheat.0', 'crop.space-wheat.1', 'crop.space-wheat.2', 'crop.space-wheat.3'],
+    'star-berry': ['crop.star-berry.0', 'crop.star-berry.1', 'crop.star-berry.2', 'crop.star-berry.3'],
+    'moon-melon': ['crop.moon-melon.0', 'crop.moon-melon.1', 'crop.moon-melon.2', 'crop.moon-melon.3'],
+    'plasma-tomato': ['crop.plasma-tomato.0', 'crop.plasma-tomato.1', 'crop.plasma-tomato.2', 'crop.plasma-tomato.3'],
+    'nebula-pepper': ['crop.nebula-pepper.0', 'crop.nebula-pepper.1', 'crop.nebula-pepper.2', 'crop.nebula-pepper.3'],
+    'glow-kelp': ['crop.glow-kelp.0', 'crop.glow-kelp.1', 'crop.glow-kelp.2', 'crop.glow-kelp.3'],
+  },
+  item: {
+    'seeds': 'item.seeds',
+    'space-wheat': 'item.space-wheat',
+    'star-berry': 'item.star-berry',
+    'moon-melon': 'item.moon-melon',
+    'plasma-tomato': 'item.plasma-tomato',
+    'nebula-pepper': 'item.nebula-pepper',
+    'glow-kelp': 'item.glow-kelp',
+    'stardust-crystal': 'item.stardust-crystal',
+    'nebulite-ore': 'item.nebulite-ore',
+    'egg': 'item.egg',
+    'milk': 'item.milk',
+    'wool': 'item.wool',
+    'moonfish': 'item.moonfish',
+    'stardust-salmon': 'item.stardust-salmon',
+    'comet-trout': 'item.comet-trout',
+    'nebula-marlin': 'item.nebula-marlin',
+    'asteroid-dust': 'item.asteroid-dust',
+    'nickel-iron': 'item.nickel-iron',
+    'silicon-carbide': 'item.silicon-carbide',
+    'void-diamond': 'item.void-diamond',
+    'cooked-food': 'item.cooked-food',
+    'tech-part': 'item.tech-part',
+    'starlight-crystal': 'item.starlight-crystal',
+    'exotic-seed': 'item.exotic-seed',
+    'space-feather': 'item.space-feather',
+    'data-crystal': 'item.data-crystal',
+    'rare-mineral': 'item.rare-mineral',
+    'weeds': 'item.weeds',
+    'flowers': 'item.flowers',
+    'hoe': 'item.hoe',
+    'watering': 'item.watering',
+    'pickaxe': 'item.pickaxe',
+    'rod': 'item.rod',
+    'unknown': 'item.unknown',
+  },
+  ui: { slot: 'ui.slot', slot_sel: 'ui.slot_sel', clock_plate: 'ui.clock_plate' },
   // farm-state overrides once a tile is worked
   farm: {
     empty: 'tile.soil',
@@ -50,6 +96,7 @@ export const THEME = {
     seeded: 'tile.seeded',
     growing: 'tile.growing',
     mature: 'tile.mature',
+    wet: 'farm.wet',
   },
   // spaceship interior
   ship: {
@@ -75,6 +122,7 @@ export const THEME = {
   },
   // world decor
   decor: {
+    ship_bin: 'decor.ship_bin',
     fencePost: 'decor.fence_post',
     fenceBeamA: 'decor.fence_beam_a',
     fenceBeamB: 'decor.fence_beam_b',
@@ -119,6 +167,8 @@ export const THEME = {
   },
   // screen-space fx / atmosphere
   fx: {
+    rain: 'fx.rain',
+    splash: 'fx.splash',
     nebula: 'fx.nebula',
     'nebula-cloud': 'fx.nebula-cloud', // SF12 intro cloud sprites
     planet: 'fx.planet',

@@ -2862,7 +2862,226 @@ const GUIDE_DROID = paintSurface(26, 28, (P) => {
   P.ell(13, 1.5, 1.2, 3, [184, 194, 214], [132, 146, 168]);    // antenna
   P.ell(17, 2, 1.3, 1.3, [255, 200, 90], [230, 140, 40]);      // antenna jewel
 });
+// ══ PLAYABLE ART (SF90-SF92, SF94) — crops by stage, item icons, hotbar UI,
+//    shipping bin, rain. Colony palette: slate, teal, cream, amber; each crop
+//    keeps its own fruit colour so a field reads at a glance. ══
+const PA_SLATE = [[80, 92, 112], [48, 56, 72]];
+const PA_TEAL = [[90, 228, 216], [40, 140, 160]];
+const PA_CREAM = [[246, 240, 228], [206, 196, 178]];
+const PA_AMBER = [[255, 190, 96], [214, 132, 60]];
+const PA_LEAF = [[118, 214, 140], [52, 132, 96]];
+const PA_STEM = [[96, 178, 120], [46, 110, 80]];
+const PA_SOIL = [[98, 82, 74], [62, 52, 50]];
+// filled polygon with 3x3 supersampled edges, vertical top→deep gradient
+function paPoly(P, pts, top, deep) {
+  const ys = pts.map(p => p[1]), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const inside = (x, y) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i], [xj, yj] = pts[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
+  for (let y = Math.max(0, Math.floor(y0)); y <= Math.min(P.H - 1, Math.ceil(y1)); y++) {
+    for (let x = 0; x < P.W; x++) {
+      let n = 0;
+      for (let sy = 0; sy < 3; sy++) for (let sx = 0; sx < 3; sx++) if (inside(x + (sx + 0.5) / 3, y + (sy + 0.5) / 3)) n++;
+      if (!n) continue;
+      const t = y1 > y0 ? (y - y0) / (y1 - y0) : 0;
+      const col = [0, 1, 2].map(i => top[i] + (deep[i] - top[i]) * t);
+      P.blend((y * P.W + x) * 4, col, n / 9);
+    }
+  }
+}
+const paLine = (P, x0, y0, x1, y1, w, c) => {   // thick soft segment (stems, stalks)
+  const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2) + 1;
+  for (let i = 0; i <= n; i++) { const t = i / n; P.ell(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, w, w, c[0], c[1]); }
+};
+const paStar = (P, cx, cy, r, c) => paPoly(P, Array.from({ length: 10 }, (_, i) => {
+  const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.45 : r; return [cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]; }), c[0], c[1]);
+const paMound = (P) => { P.ell(16, 28, 9, 3, PA_SOIL[0], PA_SOIL[1]); };
+const paSprout = (P, c = PA_LEAF) => {
+  paLine(P, 16, 28, 16, 21, 0.9, PA_STEM);
+  P.ell(12.5, 21, 3.5, 2, c[0], c[1]); P.ell(19.5, 20, 3.5, 2, c[0], c[1]);
+};
+
+// each crop: growing (stage 2) and mature (stage 3) painters + its fruit colour
+const CROP_ART = {
+  'space-wheat': {
+    fruit: [[250, 214, 120], [204, 150, 64]],
+    grow(P) { for (const x of [11, 16, 21]) { paLine(P, 16, 29, x, 13, 0.8, PA_STEM); P.ell(x, 12, 1.4, 3, PA_LEAF[0], PA_LEAF[1]); } },
+    ripe(P, f) { for (const x of [9, 13, 16, 19, 23]) { paLine(P, 16, 29, x, 9, 0.8, [[214, 196, 120], [150, 130, 70]]); P.ell(x, 7, 2, 4.5, f[0], f[1]); } },
+  },
+  'star-berry': {
+    fruit: [[255, 226, 110], [230, 160, 40]],
+    grow(P) { P.ell(16, 21, 8, 7, PA_LEAF[0], PA_LEAF[1]); },
+    ripe(P, f) { P.ell(16, 19, 10, 9, PA_LEAF[0], PA_LEAF[1]); for (const [x, y] of [[11, 16], [20, 14], [17, 22], [23, 21], [10, 23]]) paStar(P, x, y, 3.2, f); },
+  },
+  'moon-melon': {
+    fruit: [[226, 236, 246], [150, 170, 200]],
+    grow(P) { P.ell(11, 25, 6, 3, PA_LEAF[0], PA_LEAF[1]); P.ell(21, 24, 6, 3, PA_LEAF[0], PA_LEAF[1]); P.ell(17, 25, 3, 2.5, [200, 214, 230], [140, 160, 190]); },
+    ripe(P, f) { P.ell(8, 26, 6, 3, PA_LEAF[0], PA_LEAF[1]); P.ell(24, 26, 6, 3, PA_LEAF[0], PA_LEAF[1]);
+      P.ell(16, 21, 9, 8, f[0], f[1]); P.ell(13, 18, 3, 2, [255, 255, 255], [220, 230, 240]);
+      for (const x of [12, 16, 20]) P.ell(x, 21, 0.7, 6, [180, 196, 220], [150, 170, 200]); },
+  },
+  'plasma-tomato': {
+    fruit: [[255, 104, 92], [190, 40, 60]],
+    grow(P) { P.box(15, 8, 16, 29, 0, PA_SLATE[0], PA_SLATE[1]); P.ell(12, 18, 4, 3, PA_LEAF[0], PA_LEAF[1]); P.ell(20, 14, 4, 3, PA_LEAF[0], PA_LEAF[1]); P.ell(13, 24, 4, 3, PA_LEAF[0], PA_LEAF[1]); },
+    ripe(P, f) { this.grow(P); for (const [x, y] of [[10, 13], [21, 19], [12, 22], [20, 9]]) {
+      P.ell(x, y, 3.6, 3.4, f[0], f[1]); P.ell(x - 1, y - 1.2, 1.1, 0.9, [255, 214, 190], [255, 170, 150]); } },
+  },
+  'nebula-pepper': {
+    fruit: [[196, 120, 246], [110, 60, 170]],
+    grow(P) { paLine(P, 16, 29, 16, 12, 0.9, PA_STEM); P.ell(11, 16, 4, 2.4, PA_LEAF[0], PA_LEAF[1]); P.ell(21, 19, 4, 2.4, PA_LEAF[0], PA_LEAF[1]); P.ell(12, 23, 4, 2.4, PA_LEAF[0], PA_LEAF[1]); },
+    ripe(P, f) { this.grow(P); for (const [x, y] of [[10, 20], [21, 13], [21, 24]]) {
+      paPoly(P, [[x - 2.5, y - 4], [x + 2.5, y - 4], [x + 1, y + 5], [x, y + 6], [x - 1, y + 5]], f[0], f[1]);
+      P.ell(x - 0.8, y - 2, 0.8, 1.6, [236, 206, 255], [200, 160, 240]); } },
+  },
+  'glow-kelp': {
+    fruit: [[150, 255, 236], [40, 180, 170]],
+    grow(P) { for (const [x, d] of [[12, -3], [16, 2], [20, -2]]) paLine(P, x, 29, x + d, 15, 1.2, PA_TEAL); },
+    ripe(P, f) { for (const [x, d] of [[9, -3], [13, 3], [17, -2], [21, 3], [24, -1]]) {
+      paLine(P, x, 29, x + d, 18, 1.3, PA_TEAL); paLine(P, x + d, 18, x, 8, 1.1, PA_TEAL); P.ell(x, 7, 1.8, 1.8, f[0], f[1]); } },
+  },
+};
+const CROP_STAGES = {};
+for (const [id, art] of Object.entries(CROP_ART)) {
+  CROP_STAGES[id] = [
+    makePaint32((P) => { paMound(P); P.ell(16, 26, 1.6, 1.2, art.fruit[0], art.fruit[1]); }),   // 0 seeded
+    makePaint32((P) => { paMound(P); paSprout(P); }),                                         // 1 sprout
+    makePaint32((P) => { paMound(P); art.grow(P); }),                                         // 2 growing
+    makePaint32((P) => { paMound(P); art.ripe(P, art.fruit); }),                              // 3 mature
+  ];
+}
+
+// ── item icons (32x32) ──
+const ITEM_ICON_ART = {
+  seeds: (P) => { P.box(8, 6, 24, 27, 2, PA_CREAM[0], PA_CREAM[1]); P.box(8, 6, 24, 11, 2, PA_TEAL[0], PA_TEAL[1]);
+    for (const [x, y] of [[13, 18], [18, 16], [16, 22], [20, 21]]) P.ell(x, y, 1.6, 1.2, PA_SOIL[0], PA_SOIL[1]); },
+  'exotic-seed': (P) => { P.box(8, 6, 24, 27, 2, [214, 190, 246], [150, 120, 200]); P.box(8, 6, 24, 11, 2, PA_AMBER[0], PA_AMBER[1]);
+    paStar(P, 16, 19, 5, [[255, 240, 180], [240, 190, 90]]); },
+  egg: (P) => { P.ell(16, 18, 7, 9, PA_CREAM[0], PA_CREAM[1]); P.ell(13.5, 14, 2, 2.5, [255, 255, 255], [240, 236, 226]); },
+  milk: (P) => { P.box(11, 9, 21, 27, 2, PA_CREAM[0], PA_CREAM[1]); P.box(13, 5, 19, 10, 1, PA_TEAL[0], PA_TEAL[1]); P.box(11, 16, 21, 20, 0, PA_TEAL[0], PA_TEAL[1]); },
+  wool: (P) => { for (const [x, y] of [[11, 18], [16, 14], [21, 18], [16, 21], [12, 23], [20, 23]]) P.ell(x, y, 5, 4.5, PA_CREAM[0], PA_CREAM[1]); },
+  'cooked-food': (P) => { P.ell(16, 16, 9, 4, [255, 160, 100], [214, 110, 60]); P.ell(13, 14, 2.5, 2, PA_LEAF[0], PA_LEAF[1]);
+    paPoly(P, [[5, 17], [27, 17], [23, 26], [9, 26]], PA_SLATE[0], PA_SLATE[1]); P.box(6, 17, 26, 18, 0, PA_TEAL[0], PA_TEAL[1]); },
+  'tech-part': (P) => { for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; P.box(16 + Math.cos(a) * 9 - 2, 16 + Math.sin(a) * 9 - 2, 16 + Math.cos(a) * 9 + 2, 16 + Math.sin(a) * 9 + 2, 1, PA_SLATE[0], PA_SLATE[1]); }
+    P.ell(16, 16, 9, 9, PA_SLATE[0], PA_SLATE[1]); P.ell(16, 16, 4, 4, PA_TEAL[0], PA_TEAL[1]); },
+  'space-feather': (P) => { paLine(P, 9, 26, 23, 7, 0.7, PA_SLATE); paPoly(P, [[11, 22], [17, 9], [24, 6], [21, 15], [13, 24]], PA_AMBER[0], PA_AMBER[1]); },
+  weeds: (P) => { for (const [x, d] of [[10, -3], [14, 1], [18, -1], [22, 3]]) paLine(P, x, 27, x + d, 12, 1, [[140, 170, 110], [90, 120, 70]]); },
+  flowers: (P) => { paLine(P, 16, 28, 16, 16, 0.8, PA_STEM); paLine(P, 16, 22, 10, 15, 0.7, PA_STEM); paLine(P, 16, 22, 22, 14, 0.7, PA_STEM);
+    for (const [x, y, c] of [[16, 12, PA_AMBER], [9, 13, PA_CREAM], [23, 12, PA_TEAL]]) { for (let i = 0; i < 5; i++) { const a = i * 1.2566; P.ell(x + Math.cos(a) * 2.6, y + Math.sin(a) * 2.6, 2, 2, c[0], c[1]); } P.ell(x, y, 1.4, 1.4, [255, 240, 180], [240, 200, 120]); } },
+  'item.unknown': (P) => { P.box(7, 7, 25, 25, 3, PA_SLATE[0], PA_SLATE[1]); P.ell(16, 13, 4, 3, PA_TEAL[0], PA_TEAL[1]); P.ell(16, 13, 1.8, 1.2, PA_SLATE[0], PA_SLATE[1]); P.box(15, 16, 17, 19, 0, PA_TEAL[0], PA_TEAL[1]); P.box(15, 21, 17, 23, 0, PA_TEAL[0], PA_TEAL[1]); },
+};
+const CRYSTALS = { 'stardust-crystal': [[236, 250, 255], [120, 200, 230]], 'starlight-crystal': [[255, 236, 170], [230, 160, 70]],
+  'data-crystal': [[150, 255, 236], [40, 160, 170]], 'void-diamond': [[170, 140, 230], [60, 40, 120]] };
+for (const [id, c] of Object.entries(CRYSTALS)) ITEM_ICON_ART[id] = (P) => {
+  paPoly(P, [[16, 4], [25, 13], [16, 28], [7, 13]], c[0], c[1]);
+  paPoly(P, [[16, 4], [20, 13], [16, 28], [12, 13]], c[0].map(v => Math.min(255, v + 20)), c[0]);
+  P.ell(13, 11, 1.2, 1.2, [255, 255, 255], [255, 255, 255]);
+};
+// each ore its own rock silhouette + fleck colour so a mixed stack still reads
+const ORES = {
+  'nebulite-ore': { fleck: [196, 120, 246], shape: [[8, 18], [12, 9], [21, 7], [26, 15], [23, 25], [12, 26]] },
+  'nickel-iron': { fleck: [210, 220, 232], shape: [[6, 22], [9, 12], [16, 8], [26, 11], [27, 22], [17, 27]], rock: [[110, 104, 100], [70, 64, 62]] },
+  'silicon-carbide': { fleck: [90, 228, 216], shape: [[11, 27], [7, 16], [13, 5], [19, 9], [25, 6], [24, 20]], rock: [[52, 70, 86], [30, 42, 56]] },
+  'rare-mineral': { fleck: [255, 190, 96], shape: [[16, 4], [26, 12], [23, 27], [9, 27], [6, 12]], rock: [[96, 80, 74], [60, 48, 46]] },
+  'asteroid-dust': null,
+};
+for (const [id, o] of Object.entries(ORES)) ITEM_ICON_ART[id] = (P) => {
+  if (!o) { for (const [x, y, r] of [[11, 21, 5], [19, 22, 6], [15, 16, 5]]) P.ell(x, y, r, r * 0.7, [170, 160, 150], [110, 104, 100]); return; }
+  const rock = o.rock || PA_SLATE;
+  paPoly(P, o.shape, rock[0], rock[1]);
+  const pts = id === 'silicon-carbide' ? [[12, 12], [17, 16], [20, 11], [14, 21]] : id === 'rare-mineral' ? [[16, 11], [13, 19], [20, 20]] : [[13, 14], [19, 12], [17, 20], [22, 18]];
+  for (const [x, y] of pts) {
+    if (id === 'silicon-carbide') paPoly(P, [[x, y - 3], [x + 2, y], [x, y + 3], [x - 2, y]], o.fleck, o.fleck.map(v => v * 0.6));
+    else P.ell(x, y, id === 'rare-mineral' ? 2.8 : 2, id === 'rare-mineral' ? 2.4 : 1.6, o.fleck, o.fleck.map(v => v * 0.7));
+  }
+};
+const FISH = { moonfish: [[220, 230, 246], [140, 160, 196]], 'stardust-salmon': [[255, 170, 140], [214, 104, 90]],
+  'comet-trout': [[150, 220, 246], [60, 120, 180]], 'nebula-marlin': [[196, 140, 246], [90, 60, 170]] };
+for (const [id, c] of Object.entries(FISH)) ITEM_ICON_ART[id] = (P) => {
+  paPoly(P, [[22, 16], [29, 9], [28, 23]], c[1], c[1]);
+  P.ell(14, 16, 10, id === 'nebula-marlin' ? 4.5 : 6, c[0], c[1]);
+  if (id === 'nebula-marlin') paPoly(P, [[3, 15], [7, 14.5], [7, 16.5]], c[0], c[1]);
+  P.ell(9, 14.5, 1.6, 1.6, [20, 24, 36], [20, 24, 36]); P.ell(14, 19, 6, 1.2, PA_CREAM[0], PA_CREAM[1]);
+};
+for (const [id, art] of Object.entries(CROP_ART)) ITEM_ICON_ART[id] = (P) => {   // crop icon = its mature fruit up close
+  const f = art.fruit;
+  if (id === 'space-wheat') { for (const x of [11, 16, 21]) { paLine(P, 16, 28, x, 12, 0.8, [[214, 196, 120], [150, 130, 70]]); P.ell(x, 9, 2.4, 5, f[0], f[1]); } return; }
+  if (id === 'star-berry') { paStar(P, 12, 14, 6, f); paStar(P, 20, 20, 6, f); return; }
+  if (id === 'glow-kelp') { for (const [x, d] of [[11, -2], [16, 2], [21, -1]]) { paLine(P, x, 28, x + d, 9, 1.4, PA_TEAL); P.ell(x + d, 8, 2.2, 2.2, f[0], f[1]); } return; }
+  if (id === 'nebula-pepper') { paPoly(P, [[10, 8], [21, 8], [18, 26], [16, 29], [13, 26]], f[0], f[1]); paLine(P, 15, 8, 17, 3, 1, PA_STEM); return; }
+  P.ell(16, 17, 10, 9, f[0], f[1]); P.ell(12, 13, 3, 2, [255, 255, 255], f[0]);
+  P.ell(16, 7.5, 3, 1.6, PA_LEAF[0], PA_LEAF[1]);
+};
+// tools: the existing hand-held sprites, pixel-doubled and centred
+function toolIcon(src) {
+  const big = upscale2x(src);
+  return paintSurface(32, 32, (P) => {
+    const ox = (32 - big.width) >> 1, oy = (32 - big.height) >> 1;
+    for (let y = 0; y < big.height; y++) for (let x = 0; x < big.width; x++) {
+      const p = px(big, x, y); if (p[3] > 0) P.blend(((y + oy) * 32 + x + ox) * 4, p, p[3] / 255);
+    }
+  });
+}
+const ITEM_ICONS = Object.fromEntries(Object.entries(ITEM_ICON_ART).map(([id, draw]) =>
+  [id.startsWith('item.') ? id : 'item.' + id, makePaint32(draw)]));
+// tools get their own clear silhouettes at icon size (the 14px hand sprites read as hammers when enlarged)
+const PA_GRIP = [[120, 136, 160], [70, 82, 104]];
+const PA_METAL = [[200, 214, 230], [120, 136, 160]];
+Object.assign(ITEM_ICONS, {
+  'item.hoe': makePaint32((P) => { paLine(P, 9, 27, 21, 7, 1.3, PA_GRIP); paPoly(P, [[17, 5], [27, 4], [27, 9], [20, 9]], PA_METAL[0], PA_METAL[1]); P.box(9, 23, 11, 25, 1, PA_TEAL[0], PA_TEAL[1]); }),
+  'item.watering': toolIcon(TOOL_WATERING),
+  'item.pickaxe': makePaint32((P) => { paLine(P, 9, 27, 20, 9, 1.3, PA_GRIP);
+    paPoly(P, [[5, 12], [12, 6], [20, 5], [28, 9], [29, 13], [22, 10], [15, 10], [8, 14]], PA_METAL[0], PA_METAL[1]); P.box(9, 23, 11, 25, 1, PA_AMBER[0], PA_AMBER[1]); }),
+  'item.rod': makePaint32((P) => { paLine(P, 6, 28, 24, 5, 1, PA_GRIP); P.ell(10, 23, 2.6, 2.6, PA_SLATE[0], PA_SLATE[1]);
+    for (let i = 0; i <= 20; i++) { const t = i / 20; P.ell(24 + t * 2, 5 + t * 18 + Math.sin(t * 3) * 1.5, 0.45, 0.45, PA_CREAM[0], PA_CREAM[1]); }
+    P.ell(26, 24, 2.2, 2.2, PA_AMBER[0], PA_AMBER[1]); }),
+});
+
+// ── hotbar / inventory frames + clock plate ──
+// NOTE: P.box(x0,y0,x1,y1,r) grows the box by r on every side, so each layer is inset by its radius.
+const UI_SLOT = paintSurface(44, 44, (P) => {
+  P.box(6, 6, 37, 37, 6, [78, 96, 114], [46, 60, 76]);            // slate rim
+  P.box(8, 8, 35, 35, 5, [26, 40, 54], [18, 30, 42]);             // well
+  P.box(10, 38, 33, 38, 0, [90, 228, 216], [40, 140, 160]);       // teal base line
+});
+const UI_SLOT_SEL = paintSurface(44, 44, (P) => {
+  P.box(6, 6, 37, 37, 6, [255, 196, 104], [222, 140, 62]);        // amber rim
+  P.box(9, 9, 34, 34, 5, [48, 58, 60], [32, 40, 44]);             // warm well
+  P.box(10, 37, 33, 37, 0, [255, 224, 160], [255, 196, 104]);
+});
+const UI_CLOCK_PLATE = paintSurface(200, 72, (P) => {
+  P.box(10, 10, 189, 61, 10, [78, 96, 114], [46, 60, 76]);        // slate rim
+  P.box(13, 13, 186, 58, 8, [20, 32, 44], [12, 22, 32]);          // face
+  P.ell(36, 36, 25, 25, [90, 228, 216], [40, 140, 160]);          // dial ring
+  P.ell(36, 36, 22, 22, [30, 52, 74], [18, 30, 48]);              // dial window (sky)
+  P.ell(36, 30, 9, 9, [255, 210, 120], [240, 160, 70]);           // sun
+  P.box(19, 43, 53, 55, 3, [44, 74, 70], [30, 52, 50]);           // horizon
+  P.box(70, 35, 180, 36, 0, [90, 228, 216], [40, 140, 160]);      // divider
+  P.box(183, 13, 184, 14, 1, [255, 190, 96], [214, 132, 60]);     // status lamp
+});
+// shipping bin (32x32, pixel-doubled to 64 by the world pass like all decor)
+const SHIP_BIN = makePaint32((P) => {
+  P.box(3, 13, 28, 29, 2, [74, 88, 108], [46, 56, 72]);
+  P.box(2, 9, 29, 14, 2, [96, 110, 130], [64, 76, 94]);           // lid
+  P.box(3, 10, 28, 11, 0, [90, 228, 216], [40, 140, 160]);        // lid trim
+  P.box(12, 18, 19, 24, 1, [255, 190, 96], [214, 132, 60]);       // amber hatch
+  P.box(14, 20, 17, 21, 0, [40, 46, 50], [40, 46, 50]);
+  P.box(5, 26, 26, 27, 0, [90, 228, 216], [40, 140, 160]);
+});
+// ── weather: rain streak, splash, wet soil overlay ──
+const FX_RAIN = paintSurface(4, 18, (P) => { for (let y = 0; y < 18; y++) for (let x = 1; x < 3; x++) P.blend((y * 4 + x) * 4, [200, 232, 246], 0.15 + 0.7 * y / 17); });
+const FX_SPLASH = paintSurface(10, 5, (P) => { P.ell(5, 3, 4, 1.6, [210, 236, 246], [160, 210, 230]); P.ell(5, 3, 2.4, 0.9, [40, 60, 80], [40, 60, 80]); });
+const FARM_WET = paintSurface(32, 32, (P) => { for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) P.blend((y * 32 + x) * 4, [18, 26, 44], ((x * 7 + y * 13) % 5 === 0) ? 0.62 : 0.48); });
+const PLAYABLE_TEXTURES = {
+  ...Object.fromEntries(Object.entries(CROP_STAGES).flatMap(([id, st]) => st.map((c, i) => [`crop.${id}.${i}`, c]))),
+  ...ITEM_ICONS,
+  'ui.slot': UI_SLOT, 'ui.slot_sel': UI_SLOT_SEL, 'ui.clock_plate': UI_CLOCK_PLATE,
+  'decor.ship_bin': SHIP_BIN,
+  'fx.rain': FX_RAIN, 'fx.splash': FX_SPLASH, 'farm.wet': FARM_WET,
+};
+
+
 const TEXTURES = {
+  ...PLAYABLE_TEXTURES,
   'ship.droid': GUIDE_DROID,
   'ranch.cow': RANCH.cow,
   'ranch.chicken': RANCH.chicken,
@@ -3022,4 +3241,5 @@ export {
   planetSprite, makeNebula, makeVignette, makeScanlines,
   makeSky, makeFog, makeMeteor, makeFlora, upscale2x,
   HOUSE_C,
+  CROP_STAGES, CROP_ART, ITEM_ICONS, PLAYABLE_TEXTURES,
 };
