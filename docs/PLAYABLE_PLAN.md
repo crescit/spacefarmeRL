@@ -22,15 +22,15 @@ farm expansion, crafting/sprinklers, forage, birthdays. Backlog at the end.
 ## Rules for every change
 
 - Charter: one experience. HUD/hotbar/inventory/art are camera-only (no rule change). Weather and the
-  shipping bin change rules, so they land in `FarmRoom` AND the RL env (obs + prose + action surface) in the
-  same commit, with `rl/python/run_tests.py` and `npm run test:offline` green. These are hand cards.
+  shipping bin change rules in `FarmRoom`; a new action also gets the minimum RL plumbing in the same commit so
+  `npm run test:offline` and `rl/python/run_tests.py` stay green.
 - Colony aesthetic: slate + teal + cream + amber. Not fantasy, not wood/rust.
 - Pure logic goes in small modules with node tests; PlanetScene wiring cards name exact line anchors.
 
 ## Cards
 
 Inkling (dsh-runner, `SF7x/SF8x`): pure modules then PlanetScene wiring.
-Hermes by hand (`gate: true`, runner skips them): art `SF90-94`, rules `SF95-96`.
+Hermes by hand (`gate: true`, runner skips them): art `SF90-94`. Rules `SF95-96` are Inkling cards.
 
 | Card | What | Depends |
 |---|---|---|
@@ -51,7 +51,7 @@ Hermes by hand (`gate: true`, runner skips them): art `SF90-94`, rules `SF95-96`
 | SF92 | ART: hotbar / inventory slot frames + clock dial plate | |
 | SF93 | ART: tool swing frames (hoe, can, pickaxe, rod) | |
 | SF94 | ART: rain + storm FX, wet soil tint | |
-| SF95 | RULES: weather in FarmRoom + RL env (rain waters crops) | SF72 |
+| SF95 | RULES: weather in FarmRoom (rain waters crops) | SF72 |
 | SF96 | RULES: shipping bin `ship` action in FarmRoom + RL env | SF70 |
 
 Test files new cards create are registered in `scripts/test.mjs` by Hermes after each batch lands.
@@ -61,7 +61,7 @@ Test files new cards create are registered in `scripts/test.mjs` by Hermes after
 Tool swing wiring (after SF93), birthdays + weekly gift limit, forage spawns, farm debris clearing,
 sprinklers/crafting, farm expansion, seed packets per crop, pass-out at 2 AM.
 
-## Known issue to raise separately
+## Focus
 
-The scripted farmer baseline still ends a season negative (seed 1: -7.4), so reward winnability is broken
-(see the space-farmer skill). Weather and shipping change income timing; re-run the benchmark after SF95/SF96.
+Game first (user, 2026-12-10). RL reward/benchmark work is out of scope for this batch; rule cards only add the
+minimum env plumbing so the existing tests keep passing.
