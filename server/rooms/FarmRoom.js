@@ -416,6 +416,8 @@ const FISH_INFO = {
 // by handlers and the RL planning contract; neither side keeps a shadow copy.
 const SHOP_PRICES = Object.freeze({
   seeds: 5, 'stardust-crystal': 100, 'tech-part': 40, 'cooked-food': 40,
+  'seed-space-wheat': 8, 'seed-star-berry': 6, 'seed-moon-melon': 10,
+  'seed-plasma-tomato': 9, 'seed-nebula-pepper': 12, 'seed-glow-kelp': 7,
 });
 const SELL_PRICES = Object.freeze({
   'space-wheat': 20, 'star-berry': 35, 'moon-melon': 50,
@@ -1044,10 +1046,14 @@ class FarmRoom extends Room {
     const tile = farm?.tiles.find(t => t.x === data.tileX && t.y === data.tileY);
     const player = this.state.players.get(client.sessionId);
     if (!(tile && tile.type === 'tilled')) return { ok: false, reason: 'bad-tile' };
-    if (!player || (player.inventory.get('seeds') || 0) <= 0) return { ok: false, reason: 'no-seeds' };
+    const seedId = 'seed-' + data.crop;
+    const hasCropSeed = player && (player.inventory.get(seedId) || 0) > 0;
+    if (!player) return { ok: false, reason: 'no-seeds' };
+    if (!hasCropSeed && (player.inventory.get('seeds') || 0) <= 0) return { ok: false, reason: 'no-seeds' };
     const gate = this._spendEnergy(player, 'plant');
     if (!gate.ok) return gate;
-    player.inventory.set('seeds', (player.inventory.get('seeds') || 0) - 1);
+    if (hasCropSeed) player.inventory.set(seedId, (player.inventory.get(seedId) || 0) - 1);
+    else player.inventory.set('seeds', (player.inventory.get('seeds') || 0) - 1);
     tile.crop = data.crop;
     tile.type = 'seeded';
     tile.growthDay = 0;

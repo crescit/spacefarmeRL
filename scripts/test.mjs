@@ -40,13 +40,13 @@ const offline = [
   'tests/verify_art_ui.mjs',
   'tests/verify_art_weather.mjs',
   'tests/verify_art_swing.mjs',
-  'tests/verify_item_catalog.mjs',
   'tests/verify_clock.mjs',
   'tests/verify_weather.mjs',
   'tests/verify_hotbar.mjs',
   'tests/verify_inventory_grid.mjs',
   'tests/verify_weather_rules.mjs',
   'tests/verify_shipping_rules.mjs',
+  'tests/verify_seed_packets.mjs',
 ];
 const live = [
   'tests/verify_cooking_wire.mjs',

@@ -52,6 +52,7 @@ const ITEMS = [
   'asteroid-dust', 'nickel-iron', 'silicon-carbide', 'void-diamond',
   'cooked-food', 'tech-part', 'starlight-crystal', 'exotic-seed', 'space-feather',
   'data-crystal', 'rare-mineral', 'weeds', 'flowers',
+  'seed-space-wheat', 'seed-star-berry', 'seed-moon-melon', 'seed-plasma-tomato', 'seed-nebula-pepper', 'seed-glow-kelp',
 ];
 const TILE_STATE = { empty: 0, tilled: 1, seeded: 2, growing: 3, mature: 4 };
 const CROP_ID = { '': 0, 'space-wheat': 1, 'star-berry': 2, 'moon-melon': 3, 'plasma-tomato': 4, 'nebula-pepper': 5, 'glow-kelp': 6 };
