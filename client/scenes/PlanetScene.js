@@ -22,6 +22,18 @@ import { questView, questChip, QUESTS, QUEST_ORDER, rewardLine } from '../system
 import { calendar, SEASON_NAMES, DAYS_PER_SEASON } from '../systems/CalendarService.js';
 import { schemaEntries } from '../systems/NetworkSystem.js';
 import { clockLabel, dateLabel, isLate } from '../systems/Clock.js';
+// B-612 weather service (shared/weather.js): server-authoritative weather when the room state carries it
+// (SF95); offline falls back to deterministic weatherFor(1, day, season, false). Same dual-load pattern as
+// CalendarService: the browser gets the global from index.html's <script>, Node tests use createRequire.
+const _weatherGlobal = globalThis.SpaceFarmerWeather;
+let weatherMod;
+if (_weatherGlobal) {
+  weatherMod = _weatherGlobal;
+} else {
+  const { createRequire } = await import('node:module');
+  weatherMod = createRequire(import.meta.url)('../../shared/weather.js');
+}
+const { weatherFor, forecast, forecastLine } = weatherMod;
 import { buildHotbar, slotForKey, scroll, slotAction } from '../systems/Hotbar.js';
 import { itemInfo } from '../systems/ItemCatalog.js';
 import {
@@ -837,6 +849,18 @@ class PlanetScene extends Phaser.Scene {
       alpha: { start: 0.8, end: 0.2 }, emitting: false, frequency: 110,
     }).setDepth(895).setScrollFactor(0);
     this.world.add(this.leaves);
+    // particle weather: rain/storm (SF94 fx.rain) — server weather drives it
+    this.rain = this.add.particles(16, -20, 'fx.rain', {
+      x: { min: 0, max: width }, y: { min: -60, max: -10 },
+      lifespan: { min: 900, max: 1400 }, speedY: { min: 70, max: 110 }, speedX: { min: -8, max: 8 },
+      scale: { start: 0.6, end: 0.35 },
+      alpha: { start: 0.9, end: 0.3 }, emitting: false,
+      blendMode: Phaser.BlendModes.ADD, frequency: 45,
+    }).setDepth(895).setScrollFactor(0);
+    this.world.add(this.rain);
+    // storm flash — brief screen-wide amber wash, screen-fixed, depth above HUD
+    this.stormFlash = this.add.rectangle(width / 2, height / 2, width, height, 0xf3bd67, 0)
+      .setDepth(961).setScrollFactor(0);
 
     // ══ UI (screen-space) ══
     this.buildHUD(width, height);
@@ -1106,6 +1130,10 @@ class PlanetScene extends Phaser.Scene {
     // credits. Sits below the HTML mute/touch buttons (y >= 66, like colonyMark).
     this.clockPanel = this.add.container(width - 108, 102).setDepth(1000).setScrollFactor(0);
     const clockPlate = this.add.image(0, 0, tex('ui.clock_plate'));
+    // weather glyph next to the HUD date (B-612 B-612 forecast icon)
+    this.clockWeather = this.add.text(52, -20, '☀', {
+      ...f, fontSize: '13px', color: '#f3bd67', stroke: '#061015', strokeThickness: 2,
+    }).setOrigin(0, 0.5); this.clockWeather.setScrollFactor(0);
     this.clockDate = this.add.text(78, -20, dateLabel(this.dayCount || 1), {
       ...f, fontSize: '11px', color: '#f8d797', stroke: '#061015', strokeThickness: 2,
     }).setOrigin(0, 0.5); this.clockDate.setScrollFactor(0);
@@ -1115,7 +1143,7 @@ class PlanetScene extends Phaser.Scene {
     this.clockCredits = this.add.text(78, 20, '1,240 CR', {
       ...f, fontSize: '11px', color: '#f3bd67', stroke: '#061015', strokeThickness: 2,
     }).setOrigin(0, 0.5); this.clockCredits.setScrollFactor(0);
-    this.clockPanel.add([clockPlate, this.clockDate, this.clockTime, this.clockCredits]);
+    this.clockPanel.add([clockPlate, this.clockWeather, this.clockDate, this.clockTime, this.clockCredits]);
     screenFix.push(this.clockPanel);
     this.colonyMark = this.add.text(width - 18, 66, // below the HTML mute/touch buttons (top-right, ~58px)
       'B-612  /  FRONTIER AGRICULTURE', {
@@ -2689,6 +2717,9 @@ rations, and your name on the manifest.
       // stove (cook 2 crops → 1 cooked-food) — colony galley
       put(cx + W / 2 - 55, cy - H / 2 + 40, 'int.stove', 1, 'recipes');
       label(cx + W / 2 - 55, cy - H / 2 + 6, 'STOVE (recipes)', '10px');
+      // TV — B-612 forecast feed (SF80/SF95): forecastLine(state.forecast)
+      put(cx - W / 2 + 55, cy - H / 2 + 40, 'int.terminal', 0.85, 'tv');
+      label(cx - W / 2 + 55, cy - H / 2 + 6, 'TV (FORECAST)', '10px');
       // chest (deposit/withdraw harvests) — colony cargo pod
       put(cx - W / 2 + 22, cy - 40, 'int.chest', 0.9, 'chest');
       label(cx - W / 2 + 22, cy - 68, 'CHEST', '10px');
@@ -2847,6 +2878,14 @@ rations, and your name on the manifest.
       case 'talk_rhea': {
         const rhea = NPCS.find(n => n.id === 'rhea');
         if (rhea) this.startNPCDialogue(rhea);
+        break;
+      }
+      case 'tv': {
+        const line = forecastLine(this._currentForecast());
+        this._speak(line, 'nova', {
+          title: 'TV — B-612 FORECAST',
+          footer: '[SPACE to close]',
+        });
         break;
       }
       default: this.showToast(this._roomToast(this.intKind));
@@ -3603,6 +3642,18 @@ rations, and your name on the manifest.
     this.nightOverlay.setVisible(true);
   }
 
+  // B-612 weather: prefer the server room state (SF95); offline fall back to
+  // deterministic weatherFor(1, dayCount, season, false).
+  _currentWeather() {
+    if (this.roomState && this.roomState.weather) return this.roomState.weather;
+    return weatherFor(1, this.dayCount || 1, this.season ?? 0, false);
+  }
+
+  _currentForecast() {
+    if (this.roomState && this.roomState.forecast) return this.roomState.forecast;
+    return forecast(1, this.dayCount || 1, this.season ?? 0, false);
+  }
+
   // ── Seasonal weather pass: tint the world + spawn particles ──
   updateSeason() {
     const cam = this.cam;
@@ -3619,10 +3670,35 @@ rations, and your name on the manifest.
     };
     const t = TINTS[s] || TINTS[0];
     this.seasonOverlay.setFillStyle(t.color).setAlpha(t.alpha);
-    // weather particles
-    const snowOn = s === 3, leavesOn = s === 2;
+    // weather particles — server-authoritative (SF95) with offline fallback
+    const weather = this._currentWeather();
+    this.weather = weather;
+    const snowOn = s === 3 || weather === 'snow';   // snow reuses the winter emitter
+    const leavesOn = s === 2;
+    const rainOn = weather === 'rain' || weather === 'storm';
     if (this.snow) { this.snow.start(snowOn ? 'start' : 'stop'); this.snow.setVisible(snowOn); }
     if (this.leaves) { this.leaves.start(leavesOn ? 'start' : 'stop'); this.leaves.setVisible(leavesOn); }
+    if (this.rain) { this.rain.start(rainOn ? 'start' : 'stop'); this.rain.setVisible(rainOn); }
+    // storm: brief amber screen flash every 8-14 s — reduced-motion users never flash
+    if (weather === 'storm' && !reducedMotion()) {
+      const now = Date.now();
+      if (!this._stormFlashAt) this._stormFlashAt = now + 8000 + Math.random() * 6000;
+      if (now >= this._stormFlashAt) {
+        this._stormFlashAt = now + 8000 + Math.random() * 6000;
+        if (this.stormFlash) {
+          this.stormFlash.setAlpha(0.34);
+          this.tweens.add({ targets: this.stormFlash, alpha: 0, duration: 700, ease: 'Quad.easeOut' });
+        }
+      }
+    } else {
+      this._stormFlashAt = 0;
+      if (this.stormFlash) this.stormFlash.setAlpha(0);
+    }
+    // weather glyph next to the HUD date
+    if (this.clockWeather) {
+      const glyph = { sun: '☀', rain: '☂', storm: '⛈', snow: '❄' }[weather] || '☀';
+      this.clockWeather.setText(glyph);
+    }
     // sync nebula hue slightly (winter → calmer, summer → warmer)
     if (this.nebula) {
       const hue = { 0: 0.0, 1: 0.06, 2: 0.10, 3: -0.05 }[s] || 0;
@@ -4251,7 +4327,7 @@ rations, and your name on the manifest.
 
   // SF20: human label for an interior interaction point's action
   _roomPointLabel(action) {
-    const _roomToastFor = { exit: 'Leave the room', sleep: 'Sleep', recipes: 'Cook at the stove', chest: 'Open the chest', shop: 'Buy from the counter', exchange: 'Trade at the terminal', ranch: 'Visit the ranch stall', talk_rhea: 'Talk to Rhea' }[action];
+    const _roomToastFor = { exit: 'Leave the room', sleep: 'Sleep', recipes: 'Cook at the stove', chest: 'Open the chest', shop: 'Buy from the counter', exchange: 'Trade at the terminal', ranch: 'Visit the ranch stall', talk_rhea: 'Talk to Rhea', tv: 'Watch the colony forecast' }[action];
     return _roomToastFor || 'Interact';
   }
   _roomName() {
