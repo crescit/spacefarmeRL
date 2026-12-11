@@ -56,10 +56,27 @@ Hermes by hand (`gate: true`, runner skips them): art `SF90-94`. Rules `SF95-96`
 
 Test files new cards create are registered in `scripts/test.mjs` by Hermes after each batch lands.
 
+## Batch 2 (2026-12-11)
+
+Batch 1 is done (SF70-SF96). Lesson: Inkling finishes pure modules and server rules; it times out on big
+PlanetScene wiring, so batch 2 keeps scene cards small with grep anchors.
+
+| Card | What | Depends |
+|---|---|---|
+| SF83 | Seed packets per crop (generic seeds still work) | |
+| SF84 | Weekly gift limit (2/NPC) + NPC birthdays (x8 gifts) | |
+| SF85 | `shared/forage.js`: deterministic seasonal forage spots | |
+| SF86 | Farm debris: rocks/weeds on a new farm, cleared by pickaxe/hands | |
+| SF87 | Pass out at 2 AM: lose 10% credits (max 100), half stamina | |
+| SF88 | Sprinklers: craft from ore, place, water neighbours each morning | SF86 |
+| SF89 | Forage on the server: daily spawns + `forage` action | SF85 |
+| SF97 | Forage drawn on the map, SPACE to pick up | SF89 |
+| SF98 | Debris drawn on farm tiles (rock/weed sprites) | SF86 |
+| SF99 | Birthday line on the clock + gift-limit toasts | SF84 |
+
 ## Backlog (next batches)
 
-Tool swing wiring (after SF93), birthdays + weekly gift limit, forage spawns, farm debris clearing,
-sprinklers/crafting, farm expansion, seed packets per crop, pass-out at 2 AM.
+Farm expansion, crafting menu beyond sprinklers, fertilizer, museum/collections, mines floors, marriage polish.
 
 ## Focus
 
