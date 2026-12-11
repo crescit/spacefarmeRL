@@ -175,6 +175,7 @@ class NetworkSystem {
       this.room.onMessage('upgradeTool', (d) => routeReply('upgradeTool', d));
       this.room.onMessage('equip', (d) => routeReply('equip', d));
       this.room.onMessage('fillWater', (d) => routeReply('fillWater', d));
+      this.room.onMessage('ship', (d) => routeReply('ship', d));
       this.room.onMessage('claimFestival', (d) => routeReply('claimFestival', d));
       this.room.onMessage('contact', (d) => routeReply('contact', d));
 

@@ -57,6 +57,7 @@ class Player extends Schema {
     this.giftsGiven = {};    // npcId → count of gifts given (for event pacing)
     this.inventory = {};     // item → count (starter items granted in onJoin for new farmers)
     this.storage = {};           // chest contents (safe-kept harvests)
+    this.shippingBin = {};       // Stardew shipping bin: items waiting for overnight payment
     this.tool = 'base';          // hoe tier: base → iron → gold (legacy alias for tools.hoe)
     this.equipped = '';          // '' (hands) | 'hoe' | 'watering' | 'pickaxe' | 'rod'
     this.tools = {};            // toolId → tier ('base'|'iron'|'gold') — your four tools
@@ -85,6 +86,7 @@ defineTypes(Player, {
   giftsGiven: { map: 'number' },
   inventory: { map: 'number' },
   storage: { map: 'number' },  // chest storage at home (safe-kept items)
+  shippingBin: { map: 'number' },  // Stardew shipping bin (items paid overnight)
   tool: 'string',         // hoe tier: 'base' | 'iron' | 'gold' (legacy alias for tools.hoe)
   equipped: 'string',     // '' (hands) | 'hoe' | 'watering' | 'pickaxe' | 'rod'
   tools: { map: 'string' }, // toolId → tier ('base'|'iron'|'gold') — your four tools
@@ -286,6 +288,7 @@ const GAME_ACTIONS = Object.freeze([
   { type: 'fillWater', handler: 'onFillWater', reply: true },
   { type: 'claimFestival', handler: 'onClaimFestival', reply: true },
   { type: 'contact', handler: 'onContact', reply: true },
+  { type: 'ship', handler: 'onShip', reply: true },
 ]);
 const GAME_ACTION_BY_TYPE = new Map(GAME_ACTIONS.map((action) => [action.type, action]));
 
@@ -661,6 +664,7 @@ class FarmRoom extends Room {
       giftsGiven: map(player.giftsGiven),
       inventory: map(player.inventory),
       storage: map(player.storage),
+      shippingBin: map(player.shippingBin),
       animals: map(player.animals),
       animalsFedDay: map(player.animalsFedDay),
       mineHp: player.mineHp, mineMax: player.mineMax,
@@ -864,7 +868,7 @@ class FarmRoom extends Room {
   // accumulate here and survive New Game+.
   _ledgerAdd(sessionId, deltas) {
     if (!this._dailyLedger) this._dailyLedger = new Map();
-    const led = this._dailyLedger.get(sessionId) || { earned: 0, spent: 0, harvested: 0, sold: 0, fished: 0, mined: 0, gifts: 0 };
+    const led = this._dailyLedger.get(sessionId) || { earned: 0, spent: 0, harvested: 0, sold: 0, fished: 0, mined: 0, gifts: 0, shipped: 0 };
     for (const k in deltas) led[k] = (led[k] || 0) + deltas[k];
     this._dailyLedger.set(sessionId, led);
     const p = this.state.players.get(sessionId);
@@ -1140,6 +1144,23 @@ class FarmRoom extends Room {
     return { ok: true, item: data.item, qty, credits: price * qty, balance: player.credits };
   }
 
+  onShip(client, data) {
+    this._tickClock();  // a moment of the day passes
+    const player = this.state.players.get(client.sessionId);
+    if (!player) return;
+    const price = SELL_PRICES[data.item];
+    if (!price) return { ok: false, reason: 'not-for-sale', item: data.item || null };
+    const qty = Math.max(1, Math.floor(data.quantity || 1));
+    const have = player.inventory.get(data.item) || 0;
+    if (have < qty) return { ok: false, reason: 'need-item', have, need: qty };
+    player.inventory.set(data.item, have - qty);
+    const binCount = player.shippingBin.get(data.item) || 0;
+    player.shippingBin.set(data.item, binCount + qty);
+    let binValue = 0;
+    player.shippingBin.forEach((count, item) => { binValue += (SELL_PRICES[item] || 0) * count; });
+    return { ok: true, item: data.item, qty, binValue };
+  }
+
   // ── Supply Depot: buy items with credits. The shop's shelf is honest — the
   //    client advertises exactly these items and prices; economy stays server-side.
   onShopBuy(client, data) {
@@ -1395,7 +1416,7 @@ class FarmRoom extends Room {
         }
       });
     }
-    this.state.players.forEach((p) => {
+    this.state.players.forEach((p, sessionId) => {
       if (!p) return;
       // Stamina, not a tax. Resting returns STAMINA_REST_RATE toward your
       // ceiling — and a day of real work conditions the body, so the ceiling
@@ -1405,6 +1426,19 @@ class FarmRoom extends Room {
       }
       p.todayWork = 0;
       p.energy = Math.min(p.staminaMax || 100, p.energy + STAMINA_REST_RATE);
+      // Stardew shipping bin: overnight payment for whatever was shipped today
+      if (p.shippingBin) {
+        let total = 0, count = 0;
+        p.shippingBin.forEach((qty, item) => {
+          total += (SELL_PRICES[item] || 0) * qty;
+          count += qty;
+        });
+        if (count > 0) {
+          p.credits += total;
+          this._ledgerAdd(sessionId, { earned: total, sold: count, shipped: total });
+          p.shippingBin.clear();
+        }
+      }
       // Livestock: fed animals produce goods once per day
       if (p.animals) {
         p.animals.forEach((count, species) => {
@@ -1435,7 +1469,7 @@ class FarmRoom extends Room {
         festival: this.state.festival, festivalPhase: this.state.festivalPhase,
         weather: this.state.weather, forecast: this.state.forecast,
         ngPlus: (() => { const p = this.state.players.get(client.sessionId); return p ? p.ngPlus : 0; })(),
-        ledger: summary || { earned: 0, spent: 0, harvested: 0, sold: 0, fished: 0, mined: 0, gifts: 0 },
+        ledger: summary || { earned: 0, spent: 0, harvested: 0, sold: 0, fished: 0, mined: 0, gifts: 0, shipped: 0 },
       });
     }
     // SF62 — season's end: when the calendar rolled from one season into the

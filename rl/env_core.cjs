@@ -307,6 +307,7 @@ function toolArgsToNative(name, args = {}) {
     return { type: 'plant', tileX: Number(a.x), tileY: Number(a.y), crop: String(a.crop || 'space-wheat') };
   }
   if (name === 'sell') return { type: 'sell', item: String(a.item), quantity: Number(a.quantity ?? 1) };
+  if (name === 'ship') return { type: 'ship', item: String(a.item), quantity: Number(a.quantity ?? 1) };
   if (name === 'buy_animal') return { type: 'buyAnimal', species: String(a.species), quantity: Number(a.quantity ?? 1) };
   if (name === 'feed') return { type: 'feedAnimal', species: String(a.species) };
   if (name === 'fish') return { type: 'fish', spot: String(a.spot || 'stardust'), night: !!a.night };
@@ -340,6 +341,7 @@ const ACTION_DEFINITIONS = Object.freeze({
   harvest: actionDefinition('Harvest one mature tile with bare hands; harvest credits are awarded immediately.', coordParameters),
   till: actionDefinition('Till one empty tile with the equipped hoe.', coordParameters),
   sell: actionDefinition('Sell owned inventory at the fixed market price.', { type: 'object', additionalProperties: false, properties: { item: { type: 'string', enum: SALEABLE }, quantity: { type: 'integer', minimum: 1 } }, required: ['item', 'quantity'] }),
+  ship: actionDefinition('Ship owned inventory to the shipping bin; paid out on the next day advance.', { type: 'object', additionalProperties: false, properties: { item: { type: 'string', enum: SALEABLE }, quantity: { type: 'integer', minimum: 1 } }, required: ['item', 'quantity'] }),
   order: actionDefinition('Place a funded Grand Exchange order. Sell orders require owned inventory; buy orders require credits. Unmatched orders earn nothing and do not advance sell quests.', { type: 'object', additionalProperties: false, properties: { data: { type: 'object', additionalProperties: false, properties: { item: { type: 'string' }, quantity: { type: 'integer', minimum: 1 }, price: { type: 'number', exclusiveMinimum: 0 }, type: { type: 'string', enum: ['buy', 'sell'] } }, required: ['item', 'quantity', 'price', 'type'] } }, required: ['data'] }),
   buy: actionDefinition('Buy an item from the supply depot at the fixed shop price.', { type: 'object', additionalProperties: false, properties: { item: { type: 'string', enum: Object.keys(SHOP_PRICES) }, quantity: { type: 'integer', minimum: 1 } }, required: ['item', 'quantity'] }),
   gift: actionDefinition('Give one owned item to a townsperson; affinity changes friendship.', { type: 'object', additionalProperties: false, properties: { npc: { type: 'string', enum: NPC_IDS }, item: { type: 'string' } }, required: ['npc', 'item'] }),
@@ -378,7 +380,7 @@ const DEFAULT_REWARD = {
   successBonus: 50,      // task goal achieved → episode ends
 };
 const clockedActions = new Set([
-  'plant', 'water', 'harvest', 'till', 'sell', 'order', 'buy', 'gift',
+  'plant', 'water', 'harvest', 'till', 'sell', 'ship', 'order', 'buy', 'gift',
   'talk', 'propose', 'buyAnimal', 'feedAnimal', 'fish', 'mine', 'cook',
   'deposit', 'withdraw', 'upgradeTool', 'equip', 'fillWater', 'claimFestival',
 ]);
@@ -802,6 +804,10 @@ class FarmEnv {
         return ok
           ? (cr > 0 ? `You sell ${action.item || 'goods'}${action.quantity ? ` x${action.quantity}` : ''}; the ledger breathes +${cr} cr. What you sold, you do not have.` : `The market takes your ${action.item || 'goods'}; the ledger settles.`)
           : `The market has no interest in that right now — or you no longer hold it.`;
+      case 'ship':
+        return ok
+          ? `You set ${action.item || 'goods'}${action.quantity ? ` x${action.quantity}` : ''} into the shipping bin; the colony will pay overnight. Nothing leaves your hands today.`
+          : `The bin refuses that — or you no longer hold it.`;
       case 'buyAnimal':
         return ok
           ? `A ${action.species || 'creature'} joins the pasture; the colony is one animal richer and one promise deeper.`
