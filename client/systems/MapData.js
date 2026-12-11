@@ -182,6 +182,10 @@ export const DECOR = [
   // a planter sprouted out of the ranch pod's hull. Moved clear south of it.
   { tex: 'decor.planter', x: 6, y: 10 },
   { tex: 'decor.planter', x: 14, y: 4 },
+  // SF96 — shipping bin on the farm, beside the farm gate path (FARM_PATH_X=21).
+  // Inside FARM bounds (x 4..20, y 4..15), clear of the barn footprint and
+  // planters, NOT added to BLOCKING_DECOR — the lane stays walkable.
+  { tex: 'decor.ship_bin', x: 18, y: 14 },
   { tex: 'decor.planter', x: 24, y: 28 },
   // stardust lake (fishing spot) — NE shore
   { tex: 'decor.pond', x: 26, y: 15 },

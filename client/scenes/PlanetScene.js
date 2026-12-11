@@ -288,6 +288,7 @@ class PlanetScene extends Phaser.Scene {
     this._loadOfflineContacts();
     this.showingGE = false;
     this.showingShop = false;
+    this.showingShip = false;
     this.showingRecipes = false;
     this._recipeSel = 0;
     this.showingQuests = false;
@@ -1055,7 +1056,7 @@ class PlanetScene extends Phaser.Scene {
     this._promptLast = time;
     // hide while a dialogue/panel/interior is handled elsewhere
     const hidden = !!(this.inAlienContact || this.eventQueue || this.inDialogue || this.showingGE ||
-      this.showingShop || this.showingRanch || this.showingChest || this.showingQuests || this.showingRecipes ||
+      this.showingShip || this.showingShop || this.showingRanch || this.showingChest || this.showingQuests || this.showingRecipes ||
       this.showingHub || this.showingBackpack || this.showingSmithy || this.showingCorridor || this.showingReckoning || this.inInterior);
     if (hidden) { this.interactPrompt?.setVisible(false); return; }
     const target = this._resolveInteractTarget();
@@ -1249,6 +1250,21 @@ class PlanetScene extends Phaser.Scene {
     }).setOrigin(0.5);
     this.shopPanel.add([shopBg, shopTitle, shopContent, shopClose]);
     this.shopTitle = shopTitle; this.shopContent = shopContent; this.shopClose = shopClose;
+
+    this.shipPanel = this.add.container(width / 2, height / 2).setDepth(1002).setScrollFactor(0).setVisible(false);
+    const shipBg = this.add.rectangle(0, 0, 480, 340, 0x070714, 0.95).setStrokeStyle(3, 0x67e1cd);
+    const shipTitle = this.add.text(0, -134, "SHIPPING BIN", {
+      fontFamily: "system-ui, 'Segoe UI', 'Trebuchet MS', sans-serif", fontSize: '14px', color: '#67e1cd',
+    }).setOrigin(0.5);
+    const shipContent = this.add.text(0, -40, '', {
+      fontFamily: "system-ui, 'Segoe UI', 'Trebuchet MS', sans-serif", fontSize: '12px', color: '#e8ecff',
+      align: 'center', lineSpacing: 9,
+    }).setOrigin(0.5);
+    const shipClose = this.add.text(0, 140, '[CLOSE: SPACE]', {
+      fontFamily: "system-ui, 'Segoe UI', 'Trebuchet MS', sans-serif", fontSize: '12px', color: '#f7d698',
+    }).setOrigin(0.5);
+    this.shipPanel.add([shipBg, shipTitle, shipContent, shipClose]);
+    this.shipTitle = shipTitle; this.shipContent = shipContent; this.shipClose = shipClose;
 
     this.ranchPanel = this.add.container(width / 2, height / 2).setDepth(1002).setScrollFactor(0).setVisible(false);
     const ranchBg = this.add.rectangle(0, 0, 480, 340, 0x070714, 0.95).setStrokeStyle(3, 0x67e1cd);
@@ -1896,6 +1912,7 @@ rations, and your name on the manifest.
     const led = d.ledger;
     const bits = [];
     if (led.harvested) bits.push(`🌾 ${led.harvested} harvested`);
+    if (led.shipped) bits.push(`🚚 ${led.shipped} shipped · paid at dawn`);
     if (led.sold) bits.push(`💰 ${led.sold} sold · +${led.earned} cr`);
     else if (led.earned) bits.push(`+${led.earned} cr`);
     if (led.spent) bits.push(`−${led.spent} cr`);
@@ -2784,7 +2801,7 @@ rations, and your name on the manifest.
       this.hub.confirm(this.hub.sel);
       return;
     }
-    if (this.showingGE || this.showingShop || this.showingRanch || this.showingChest || this.showingQuests || this.showingRecipes || this.showingBackpack || this.showingSmithy || this.showingCorridor || this.showingReckoning) {
+    if (this.showingGE || this.showingShip || this.showingShop || this.showingRanch || this.showingChest || this.showingQuests || this.showingRecipes || this.showingBackpack || this.showingSmithy || this.showingCorridor || this.showingReckoning) {
       this.closeAllPanels();
       return;
     }
@@ -3032,7 +3049,7 @@ rations, and your name on the manifest.
       }
     }
 
-    if (this.inAlienContact || this.inDialogue || this.showingGE || this.showingShop || this.showingRanch || this.showingChest || this.showingQuests || this.showingRecipes || this.showingHub || this.showingBackpack || this.showingSmithy || this.showingCorridor || this.showingReckoning) {
+    if (this.inAlienContact || this.inDialogue || this.showingGE || this.showingShip || this.showingShop || this.showingRanch || this.showingChest || this.showingQuests || this.showingRecipes || this.showingHub || this.showingBackpack || this.showingSmithy || this.showingCorridor || this.showingReckoning) {
       if (this.inAlienContact) {
         if (this._diaNPC && !this._diaDone) this.dialoguePortrait.setTexture("port." + this._diaNPC + "_" + (Math.floor(time / 70) % 3));
         if (this.contactPhase === "choice") {
@@ -3096,6 +3113,15 @@ rations, and your name on the manifest.
         else if (Phaser.Input.Keyboard.JustDown(this.twoKey)) this.buyFromShop('stardust-crystal');
         else if (Phaser.Input.Keyboard.JustDown(this.threeKey)) this.buyFromShop('tech-part');
         else if (Phaser.Input.Keyboard.JustDown(this.fourKey)) this.buyFromShop('cooked-food');
+      }
+      // shipping bin: 1-4 ship one of a category row; S ships all of every owned row
+      if (this.showingShip) {
+        if (Phaser.Input.Keyboard.JustDown(this.oneKey)) this.shipCategory('crop', 1);
+        else if (Phaser.Input.Keyboard.JustDown(this.twoKey)) this.shipCategory('fish', 1);
+        else if (Phaser.Input.Keyboard.JustDown(this.threeKey)) this.shipCategory('ore', 1);
+        else if (Phaser.Input.Keyboard.JustDown(this.fourKey)) this.shipCategory('goods', 1);
+        if (Phaser.Input.Keyboard.JustDown(this.wasd.S)) this.shipAllCategories();
+        if (Phaser.Input.Keyboard.JustDown(this.spaceKey) || Phaser.Input.Keyboard.JustDown(this.escKey)) this.closeAllPanels();
       }
       // grand exchange: 1-4 sell by category (living sell board)
       if (this.showingGE) {
@@ -3759,7 +3785,7 @@ rations, and your name on the manifest.
     if (!this.questMarker || !this.questEdgeArrow) return;
     // hide while a dialogue/panel/interior is handled elsewhere (SF20 rule)
     const hidden = !!(this.inAlienContact || this.eventQueue || this.inDialogue || this.showingGE ||
-      this.showingShop || this.showingRanch || this.showingChest || this.showingQuests || this.showingRecipes ||
+      this.showingShip || this.showingShop || this.showingRanch || this.showingChest || this.showingQuests || this.showingRecipes ||
       this.showingHub || this.showingBackpack || this.showingSmithy || this.showingCorridor || this.showingReckoning || this.inInterior);
     const t = hidden ? null : this._questTarget();
     if (!t) {
@@ -4074,6 +4100,14 @@ rations, and your name on the manifest.
         kind: 'lore', label: 'Read the bell tower',
         x: bellDecor.d.x * T + T / 2, y: bellDecor.d.y * T - 28,
         run: () => this._showBellLore(),
+      };
+    }
+    const shipDecor = (this.decorSprites || []).find(s => s.d && s.d.tex === 'decor.ship_bin');
+    if (shipDecor && Math.hypot(shipDecor.d.x - ptx, shipDecor.d.y - pty) < 1.6) {
+      return {
+        kind: 'ship', label: 'Open the shipping bin',
+        x: shipDecor.d.x * T + T / 2, y: shipDecor.d.y * T - 28,
+        run: () => this.openShipPanel(),
       };
     }
     // building doors — first within 2 tiles
@@ -4754,6 +4788,7 @@ rations, and your name on the manifest.
     if (this.contactPanel) this.contactPanel.setVisible(false);
     this._cinema(false);
     this.shopPanel.setVisible(false);
+    if (this.shipPanel) this.shipPanel.setVisible(false);
     this.ranchPanel.setVisible(false);
     this.chestPanel.setVisible(false);
     if (this.recipePanel) this.recipePanel.setVisible(false);
@@ -4772,6 +4807,7 @@ rations, and your name on the manifest.
     this.showingSmithy = false;
     this.showingGE = false;
     this.showingShop = false;
+    this.showingShip = false;
     this.showingRanch = false;
     this.showingRecipes = false;
     this.showingChest = false;
@@ -5016,6 +5052,94 @@ rations, and your name on the manifest.
       { label: '[3] TECH PART', item: 'tech-part', icon: itemInfo('tech-part').icon, sub: `40 CR · have ${inv['tech-part'] || 0} — ${itemInfo('tech-part').blurb}` },
       { label: '[4] COOKED FOOD', item: 'cooked-food', icon: itemInfo('cooked-food').icon, sub: `40 CR · have ${inv['cooked-food'] || 0} — ${itemInfo('cooked-food').blurb}` },
     ], (d) => this.buyFromShop(d.item), { panelKey: 'shopPanel', rowH: 34, gap: 5, top: -20 });
+  }
+
+  // ── SF96 — Shipping bin: container holds the harvest overnight; goods are
+  //    paid at dawn (the server ledger adds `shipped`). Rows: owned crop/fish/
+  //    ore/goods with icons; tap or [1-4] ships 1 of the row, S ships every
+  //    owned unit of the row. ──
+  _shipPools() {
+    return {
+      crop: ['space-wheat', 'star-berry', 'moon-melon', 'plasma-tomato', 'nebula-pepper', 'glow-kelp'],
+      fish: ['moonfish', 'stardust-salmon', 'comet-trout', 'nebula-marlin'],
+      ore: ['asteroid-dust', 'nebulite-ore', 'nickel-iron', 'silicon-carbide', 'void-diamond'],
+      goods: ['stardust-crystal', 'cooked-food'],
+    };
+  }
+
+  openShipPanel() {
+    this.showingShip = true;
+    this.shipPanel.setVisible(true);
+    const inv = this.inventory || {};
+    const pools = this._shipPools();
+    const count = (pool) => pool.reduce((n, i) => n + (inv[i] || 0), 0);
+    this.shipContent.setPosition(0, -100);
+    this.shipContent.setText(
+      `SHIPPING BIN — tap a row (or [1-4]) to ship 1 · S ships all of every row   ·   paid at dawn`
+    );
+    this._panelRows('_shipTapRows', [
+      { label: '[1] CROPS', kind: 'crop', icon: itemInfo('space-wheat').icon, sub: `${count(pools.crop)} held · have ${pools.crop.filter(i => inv[i] > 0).length} kinds` },
+      { label: '[2] FISH', kind: 'fish', icon: itemInfo('moonfish').icon, sub: `${count(pools.fish)} held · have ${pools.fish.filter(i => inv[i] > 0).length} kinds` },
+      { label: '[3] ORE', kind: 'ore', icon: itemInfo('nebulite-ore').icon, sub: `${count(pools.ore)} held · have ${pools.ore.filter(i => inv[i] > 0).length} kinds` },
+      { label: '[4] GOODS', kind: 'goods', icon: itemInfo('stardust-crystal').icon, sub: `${count(pools.goods)} held · have ${pools.goods.filter(i => inv[i] > 0).length} kinds` },
+    ], (d) => this.shipCategory(d.kind, 1), { panelKey: 'shipPanel', rowH: 34, gap: 5, top: -20 });
+  }
+
+  shipCategory(kind, qty) {
+    const net = window.SpaceFarmer.net;
+    if (!net || !net.connected) { this.showToast('Offline — the shipping bin is closed.'); return; }
+    const inv = this.inventory || {};
+    const pools = this._shipPools();
+    const owned = (pools[kind] || []).filter(i => (inv[i] || 0) > 0);
+    if (!owned.length) { this.showToast(`No ${kind} to ship.`); return; }
+    const item = owned[0];
+    const shipQty = Math.min(qty, inv[item]);
+    net.request('ship', { item, quantity: shipQty }).then(r => {
+      if (r && r.ok) {
+        this.inventory[item] = (this.inventory[item] || 0) - (r.qty || shipQty);
+        if (this.audio) this.audio.sfx('sell', { volume: 0.4 });
+        this.showToast('Shipped — paid at dawn');
+      } else if (r && r.reason === 'need-item') {
+        this.showToast(`You no longer hold ${item}.`);
+      } else {
+        this.showToast('The shipping bin would not take that.');
+      }
+      this.updateHUD();
+      if (this.showingShip) this.openShipPanel();
+    });
+  }
+
+  shipAllCategories() {
+    const net = window.SpaceFarmer.net;
+    if (!net || !net.connected) { this.showToast('Offline — the shipping bin is closed.'); return; }
+    const inv = this.inventory || {};
+    const pools = this._shipPools();
+    const jobs = [];
+    for (const kind of ['crop', 'fish', 'ore', 'goods']) {
+      for (const item of pools[kind]) {
+        const n = inv[item] || 0;
+        if (n > 0) jobs.push({ item, qty: n });
+      }
+    }
+    if (!jobs.length) { this.showToast('Nothing owned to ship.'); return; }
+    Promise.all(jobs.map(j => net.request('ship', { item: j.item, quantity: j.qty }))).then(results => {
+      let shipped = 0;
+      for (const j of jobs) {
+        const r = results[jobs.indexOf(j)];
+        if (r && r.ok) {
+          this.inventory[j.item] = Math.max(0, (this.inventory[j.item] || 0) - (r.qty || j.qty));
+          shipped += r.qty || j.qty;
+        }
+      }
+      if (shipped > 0) {
+        if (this.audio) this.audio.sfx('sell', { volume: 0.4 });
+        this.showToast('Shipped — paid at dawn');
+      } else {
+        this.showToast('The shipping bin would not take that.');
+      }
+      this.updateHUD();
+      if (this.showingShip) this.openShipPanel();
+    });
   }
 
   // ── The Colony Hub — one menu, one path. Desktop M and the mobile MENU
