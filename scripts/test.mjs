@@ -49,6 +49,7 @@ const offline = [
   'tests/verify_weather_rules.mjs',
   'tests/verify_shipping_rules.mjs',
   'tests/verify_seed_packets.mjs',
+  'tests/verify_debris.mjs',
 ];
 const live = [
   'tests/verify_cooking_wire.mjs',

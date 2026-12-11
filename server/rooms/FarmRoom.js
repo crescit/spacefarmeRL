@@ -115,11 +115,12 @@ class Tile extends Schema {
     this.crop = '';      // crop type if planted
     this.growthDay = 0;
     this.watered = false;
+    this.debris = '';   // '' | 'rock' | 'weed'
   }
 }
 defineTypes(Tile, {
   x: 'number', y: 'number', type: 'string', crop: 'string',
-  growthDay: 'number', watered: 'boolean'
+  growthDay: 'number', watered: 'boolean', debris: 'string'
 });
 
 class FarmPlot extends Schema {
@@ -133,6 +134,10 @@ class FarmPlot extends Schema {
     for (let y = 0; y < 8; y++) {
       for (let x = 0; x < 8; x++) {
         const tile = new Tile(x, y);
+        // fixed debris pattern: ~25% of tiles; rows 0-1 stay clear (tutorial plots)
+        if (y >= 2 && (x * 7 + y * 13) % 4 === 0) {
+          tile.debris = (x + y) % 2 === 0 ? 'rock' : 'weed';
+        }
         this.tiles.push(tile);
       }
     }
@@ -696,6 +701,7 @@ class FarmRoom extends Room {
         tier: farm.tier, houseLevel: farm.houseLevel,
         tiles: Array.from(farm.tiles).map((t) => ({
           x: t.x, y: t.y, type: t.type, crop: t.crop, growthDay: t.growthDay, watered: t.watered,
+          debris: t.debris || '',
         })),
       } : null,
       // stochastic stream position (see setRng) — checkpoints replay from the
@@ -771,6 +777,7 @@ class FarmRoom extends Room {
         const t = farm.tiles[i];
         t.type = td.type || 'empty'; t.crop = td.crop || '';
         t.growthDay = td.growthDay || 0; t.watered = !!td.watered;
+        t.debris = td.debris || '';   // old saves without the field load as clear
       });
     }
   }
@@ -1092,9 +1099,18 @@ class FarmRoom extends Room {
     this._tickClock();  // a moment of the day passes
     const farm = this.state.farms.get(client.sessionId);
     const tile = farm?.tiles.find(t => t.x === data.tileX && t.y === data.tileY);
-    if (!(tile && tile.type === 'mature')) return { ok: false, reason: 'not-mature' };
     const player = this.state.players.get(client.sessionId);
     const hands = this._requireTool(player, '', 'need-hands');
+    // Weed tile: bare-hand pull clears the weed (+1 'weeds'), spends harvest energy
+    if (tile && tile.debris === 'weed') {
+      if (!hands.ok) return hands;
+      const gate = this._spendEnergy(player, 'harvest');
+      if (!gate.ok) return gate;
+      tile.debris = '';
+      player.inventory.set('weeds', (player.inventory.get('weeds') || 0) + 1);
+      return { ok: true, cleared: 'weed', item: 'weeds', energy: player.energy };
+    }
+    if (!(tile && tile.type === 'mature')) return { ok: false, reason: 'not-mature' };
     if (!hands.ok) return hands;   // harvesting is bare-handed work
     const gate = this._spendEnergy(player, 'harvest');
     if (!gate.ok) return gate;
@@ -1127,8 +1143,14 @@ class FarmRoom extends Room {
     this._tickClock();  // a moment of the day passes
     const farm = this.state.farms.get(client.sessionId);
     const tile = farm?.tiles.find(t => t.x === data.tileX && t.y === data.tileY);
-    if (!(tile && tile.type === 'empty')) return { ok: false, reason: 'bad-tile' };
     const player = this.state.players.get(client.sessionId);
+    if (tile && tile.debris) {
+      // A swing at a debris tile still spends the hoe's energy — the work fails.
+      const gate = this._spendEnergy(player, 'till');
+      if (!gate.ok) return gate;
+      return { ok: false, reason: 'debris', energy: player.energy };
+    }
+    if (!(tile && tile.type === 'empty')) return { ok: false, reason: 'bad-tile' };
     const tool = this._requireTool(player, 'hoe', 'need-hoe');
     if (!tool.ok) return tool;
     const gate = this._spendEnergy(player, 'till');
@@ -1627,6 +1649,18 @@ class FarmRoom extends Room {
     if (!player) return { ok: false, reason: 'no-player' };
     const pick = this._requireTool(player, 'pickaxe', 'need-pickaxe');
     if (!pick.ok) return pick;
+    // Rock debris on a tile: one pickaxe swing clears it (+1 'asteroid-dust')
+    if (data && data.tileX !== undefined && data.tileY !== undefined) {
+      const farm = this.state.farms.get(client.sessionId);
+      const tile = farm?.tiles.find(t => t.x === data.tileX && t.y === data.tileY);
+      if (tile && tile.debris === 'rock') {
+        const gate = this._spendEnergy(player, 'mine');
+        if (!gate.ok) return gate;
+        tile.debris = '';
+        player.inventory.set('asteroid-dust', (player.inventory.get('asteroid-dust') || 0) + 1);
+        return { ok: true, cleared: 'rock', item: 'asteroid-dust', energy: player.energy };
+      }
+    }
     const gate = this._spendEnergy(player, 'mine');
     if (!gate.ok) return gate;
     // start a fresh vein if none is active (some veins are quick, some deep)
