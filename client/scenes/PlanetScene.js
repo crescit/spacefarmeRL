@@ -21,6 +21,7 @@ import { reducedMotion, setReducedMotion } from '../systems/Motion.js';
 import { questView, questChip, QUESTS, QUEST_ORDER, rewardLine } from '../systems/QuestSystem.js';
 import { calendar, SEASON_NAMES, DAYS_PER_SEASON } from '../systems/CalendarService.js';
 import { schemaEntries } from '../systems/NetworkSystem.js';
+import { clockLabel, dateLabel, isLate } from '../systems/Clock.js';
 import {
   MAP_W, MAP_H, ground, blocks, BUILDINGS, DECOR, NPC_POS,
   PLAYER_START, fenceSpans, FENCE_Y_EXPORT,
@@ -1087,6 +1088,21 @@ class PlanetScene extends Phaser.Scene {
     this.hudDay = this.add.text(width - 34, y, '', {
       ...f, fontSize: '12px', color: '#f8d797', align: 'right', stroke: '#061015', strokeThickness: 3,
     }).setOrigin(1, 0.5).setDepth(1000); screenFix.push(this.hudDay);
+    // Top-right colony clock plate (SF76, from SF92 ui.clock_plate): date, time,
+    // credits. Sits below the HTML mute/touch buttons (y >= 66, like colonyMark).
+    this.clockPanel = this.add.container(width - 108, 102).setDepth(1000).setScrollFactor(0);
+    const clockPlate = this.add.image(0, 0, tex('ui.clock_plate'));
+    this.clockDate = this.add.text(78, -20, dateLabel(this.dayCount || 1), {
+      ...f, fontSize: '11px', color: '#f8d797', stroke: '#061015', strokeThickness: 2,
+    }).setOrigin(0, 0.5); this.clockDate.setScrollFactor(0);
+    this.clockTime = this.add.text(78, 0, clockLabel(0), {
+      ...f, fontSize: '13px', color: '#effff9', stroke: '#061015', strokeThickness: 2,
+    }).setOrigin(0, 0.5); this.clockTime.setScrollFactor(0);
+    this.clockCredits = this.add.text(78, 20, '1,240 CR', {
+      ...f, fontSize: '11px', color: '#f3bd67', stroke: '#061015', strokeThickness: 2,
+    }).setOrigin(0, 0.5); this.clockCredits.setScrollFactor(0);
+    this.clockPanel.add([clockPlate, this.clockDate, this.clockTime, this.clockCredits]);
+    screenFix.push(this.clockPanel);
     this.colonyMark = this.add.text(width - 18, 66, // below the HTML mute/touch buttons (top-right, ~58px)
       'B-612  /  FRONTIER AGRICULTURE', {
       ...f, fontSize: '12px', color: '#b8e0d8',
@@ -3630,13 +3646,26 @@ rations, and your name on the manifest.
       ? `${TOOL_TIER_NAME[this.toolTiers[this.equipped] || 'base']} ${(CLIENT_TOOLS[this.equipped] || {}).label || this.equipped}`
       : 'HANDS';
     const tankPart = this.equipped === 'watering' ? `   💧 ${this.waterLevel}/${this._tankMaxFor()}` : '';
-    const crPart = typeof this.credits === 'number' ? `${this.credits} CR` : '— CR';
-    this.hudText.setText(`${crPart}   ·   ${this.energy}/${this.staminaMax || 100} STAMINA   ·   ${seeds} SEEDS   ·   ${equipLabel}${tankPart}   ·   ${sName}${hudFest}`);
+    this.hudText.setText(`${this.energy}/${this.staminaMax || 100} STAMINA   ·   ${seeds} SEEDS   ·   ${equipLabel}${tankPart}   ·   ${sName}${hudFest}`);
     if (this.energyFill) {
       const energyRatio = Math.max(0, Math.min(1, this.energy / (this.staminaMax || 100)));
       this.energyFill.width = 170 * energyRatio;
       this.energyFill.setFillStyle(energyRatio < 0.25 ? 0xf06f68 : energyRatio < 0.55 ? 0xf3bd67 : 0x6be7d0);
     }
+    // Clock plate refresh: date, time (amber when late), credits.
+    const timeUnits = (net && net.connected && net.room && net.room.state && typeof net.room.state.time === 'number')
+      ? net.room.state.time
+      : (this._offlineTime || 0);
+    if (this.clockDate) this.clockDate.setText(dateLabel(this.dayCount));
+    if (this.clockTime) {
+      this.clockTime.setText(clockLabel(timeUnits));
+      this.clockTime.setColor(isLate(timeUnits) ? '#f3bd67' : '#effff9');
+    }
+    if (this.clockCredits) {
+      const credits = typeof this.credits === 'number' ? `${this.credits.toLocaleString('en-US')} CR` : '— CR';
+      this.clockCredits.setText(credits);
+    }
+    if (this.clockPanel) this.clockPanel.setVisible(true);
     const animals = this.animals || {};
     const hasAnimals = Object.keys(animals).some(k => animals[k] > 0);
     this.hudDay.setText(
@@ -4717,6 +4746,7 @@ rations, and your name on the manifest.
     this.ranchPanel.setVisible(false);
     this.chestPanel.setVisible(false);
     if (this.recipePanel) this.recipePanel.setVisible(false);
+    if (this.clockPanel) this.clockPanel.setVisible(false);
     if (this.questPanel) this.questPanel.setVisible(false);
     if (this.backpackPanel) this.backpackPanel.setVisible(false);
     if (this.smithyPanel) this.smithyPanel.setVisible(false);
