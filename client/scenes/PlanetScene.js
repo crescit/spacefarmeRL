@@ -4907,10 +4907,10 @@ rations, and your name on the manifest.
       `GRAND EXCHANGE — tap a row (or [1-4]) · each sells 1   ·   ${this.credits ?? '—'} CR on hand`
     );
     this._panelRows('_geTapRows', [
-      { label: '[1] CROP', kind: 'crop', sub: `${counts.crop} kinds you hold` },
-      { label: '[2] FISH', kind: 'fish', sub: `${counts.fish} kinds you hold` },
-      { label: '[3] PRODUCE (egg/milk/wool)', kind: 'produce', sub: `${counts.produce} kinds you hold` },
-      { label: '[4] ORE / MINERAL', kind: 'ore', sub: `${counts.ore} kinds you hold` },
+      { label: '[1] CROP', kind: 'crop', icon: itemInfo('space-wheat').icon, sub: `${counts.crop} kinds you hold` },
+      { label: '[2] FISH', kind: 'fish', icon: itemInfo('moonfish').icon, sub: `${counts.fish} kinds you hold` },
+      { label: '[3] PRODUCE (egg/milk/wool)', kind: 'produce', icon: itemInfo('egg').icon, sub: `${counts.produce} kinds you hold` },
+      { label: '[4] ORE / MINERAL', kind: 'ore', icon: itemInfo('asteroid-dust').icon, sub: `${counts.ore} kinds you hold` },
     ], (d) => this.sellCategory(d.kind), { panelKey: 'gePanel', rowH: 34, gap: 5, top: -20 });
   }
 
@@ -4952,14 +4952,21 @@ rations, and your name on the manifest.
         .setStrokeStyle(1, d.hot ? 0xd8a05a : 0x2a4650)
         .setInteractive({ useHandCursor: true });
       rect.on('pointerdown', () => onTap(d, i));
-      const label = this.add.text(-width / 2 + 18, y, d.label, {
+      const storeObjects = [rect];
+      if (d.icon) {
+        const icon = this.add.image(-width / 2 + 14, y, tex(d.icon));
+        panel.add(icon);
+        storeObjects.push(icon);
+      }
+      const labelX = d.icon ? -width / 2 + 34 : -width / 2 + 18;
+      const label = this.add.text(labelX, y, d.label, {
         ...f, fontSize: '12px', fontStyle: 'bold', color: '#e8ecff',
       }).setOrigin(0, 0.5);
       const sub = this.add.text(width / 2 - 18, y, d.sub || '', {
         ...f, fontSize: '12px', color: '#a9d9d0',
       }).setOrigin(1, 0.5);
       panel.add([rect, label, sub]);
-      this[store].push(rect, label, sub);
+      this[store].push(...storeObjects, label, sub);
     });
   }
 
@@ -5004,10 +5011,10 @@ rations, and your name on the manifest.
       `QUASAR'S SUPPLY DEPOT — tap a row (or [1-4])   ·   ${this.credits ?? '—'} CR on hand`
     );
     this._panelRows('_shopTapRows', [
-      { label: '[1] SPACE SEEDS', item: 'seeds', sub: `5 CR · have ${inv.seeds || 0}` },
-      { label: '[2] STARDUST CRYSTAL', item: 'stardust-crystal', sub: `100 CR · have ${inv['stardust-crystal'] || 0}` },
-      { label: '[3] TECH PART', item: 'tech-part', sub: `40 CR · have ${inv['tech-part'] || 0}` },
-      { label: '[4] COOKED FOOD', item: 'cooked-food', sub: `40 CR · have ${inv['cooked-food'] || 0}` },
+      { label: '[1] SPACE SEEDS', item: 'seeds', icon: itemInfo('seeds').icon, sub: `5 CR · have ${inv.seeds || 0} — ${itemInfo('seeds').blurb}` },
+      { label: '[2] STARDUST CRYSTAL', item: 'stardust-crystal', icon: itemInfo('stardust-crystal').icon, sub: `100 CR · have ${inv['stardust-crystal'] || 0} — ${itemInfo('stardust-crystal').blurb}` },
+      { label: '[3] TECH PART', item: 'tech-part', icon: itemInfo('tech-part').icon, sub: `40 CR · have ${inv['tech-part'] || 0} — ${itemInfo('tech-part').blurb}` },
+      { label: '[4] COOKED FOOD', item: 'cooked-food', icon: itemInfo('cooked-food').icon, sub: `40 CR · have ${inv['cooked-food'] || 0} — ${itemInfo('cooked-food').blurb}` },
     ], (d) => this.buyFromShop(d.item), { panelKey: 'shopPanel', rowH: 34, gap: 5, top: -20 });
   }
 
