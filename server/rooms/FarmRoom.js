@@ -1015,7 +1015,7 @@ class FarmRoom extends Room {
 
   // ── Equip: put a tool in hand ('' = bare hands → harvest/interact). ──
   onEquip(client, data) {
-    this._tickClock();  // swapping tools takes a moment of the day
+    this._tickClock(client);  // swapping tools takes a moment of the day
     const player = this.state.players.get(client.sessionId);
     if (!player) return { ok: false, reason: 'no-player' };
     const tool = (data && data.tool) || '';
@@ -1028,7 +1028,7 @@ class FarmRoom extends Room {
 
   // ── Refill the watering can at a station (ship greenhouse tap / planet shore). ──
   onFillWater(client) {
-    this._tickClock();  // filling the can takes a moment of the day
+    this._tickClock(client);  // filling the can takes a moment of the day
     const player = this.state.players.get(client.sessionId);
     if (!player) return { ok: false, reason: 'no-player' };
     const cap = tankMaxFor(player);
@@ -1041,18 +1041,35 @@ class FarmRoom extends Room {
   //    light. Night falls once the clock passes DUSK and holds until the
   //    next rest (advance_day) resets to dawn. Deterministic — depends only
   //    on the action sequence, so replays/checkpoints stay byte-identical. ──
-  _tickClock() {
+  _tickClock(client) {
     const st = this.state;
     st.time = Math.min(DAY_UNITS, (st.time || 0) + CLOCK_TICK);
     if (st.time >= DUSK) st.isDay = false;
+    if (st.time >= DAY_UNITS && !st._passOutFired) {
+      st._passOutFired = true;
+      this._passOut(client);
+    }
   }
   _resetClock() {
     this.state.time = 0;
     this.state.isDay = true;
+    this.state._passOutFired = false;
+  }
+  // SF87 — passing out at 2 AM: credits drop by min(100, floor(10% of credits)),
+  // and the next morning's energy is half the stamina ceiling instead of the
+  // normal rest. Runs once per day, then the normal day advance proceeds.
+  _passOut(client) {
+    const player = this.state.players.get(client && client.sessionId);
+    if (!player) return;
+    const lost = Math.min(100, Math.floor(player.credits * 0.1));
+    player.credits -= lost;
+    player.passedOut = true;
+    player.passOutCreditsLost = lost;
+    this.onAdvanceDay(client);
   }
 
   onPlant(client, data) {
-    this._tickClock();  // a moment of the day passes
+    this._tickClock(client);  // a moment of the day passes
     const farm = this.state.farms.get(client.sessionId);
     const tile = farm?.tiles.find(t => t.x === data.tileX && t.y === data.tileY);
     const player = this.state.players.get(client.sessionId);
@@ -1073,7 +1090,7 @@ class FarmRoom extends Room {
   }
 
   onWater(client, data) {
-    this._tickClock();  // a moment of the day passes
+    this._tickClock(client);  // a moment of the day passes
     const farm = this.state.farms.get(client.sessionId);
     const tile = farm?.tiles.find(t => t.x === data.tileX && t.y === data.tileY);
     const player = this.state.players.get(client.sessionId);
@@ -1096,7 +1113,7 @@ class FarmRoom extends Room {
   }
 
   onHarvest(client, data) {
-    this._tickClock();  // a moment of the day passes
+    this._tickClock(client);  // a moment of the day passes
     const farm = this.state.farms.get(client.sessionId);
     const tile = farm?.tiles.find(t => t.x === data.tileX && t.y === data.tileY);
     const player = this.state.players.get(client.sessionId);
@@ -1140,7 +1157,7 @@ class FarmRoom extends Room {
   }
 
   onTill(client, data) {
-    this._tickClock();  // a moment of the day passes
+    this._tickClock(client);  // a moment of the day passes
     const farm = this.state.farms.get(client.sessionId);
     const tile = farm?.tiles.find(t => t.x === data.tileX && t.y === data.tileY);
     const player = this.state.players.get(client.sessionId);
@@ -1160,7 +1177,7 @@ class FarmRoom extends Room {
   }
 
   onSell(client, data) {
-    this._tickClock();  // a moment of the day passes
+    this._tickClock(client);  // a moment of the day passes
     const player = this.state.players.get(client.sessionId);
     if (!player) return;
     const price = SELL_PRICES[data.item] || 10;
@@ -1177,7 +1194,7 @@ class FarmRoom extends Room {
   }
 
   onShip(client, data) {
-    this._tickClock();  // a moment of the day passes
+    this._tickClock(client);  // a moment of the day passes
     const player = this.state.players.get(client.sessionId);
     if (!player) return;
     const price = SELL_PRICES[data.item];
@@ -1196,7 +1213,7 @@ class FarmRoom extends Room {
   // ── Supply Depot: buy items with credits. The shop's shelf is honest — the
   //    client advertises exactly these items and prices; economy stays server-side.
   onShopBuy(client, data) {
-    this._tickClock();  // a moment of the day passes
+    this._tickClock(client);  // a moment of the day passes
     const player = this.state.players.get(client.sessionId);
     if (!player) return { ok: false, reason: 'no-player' };
     const item = data && data.item;
@@ -1213,7 +1230,7 @@ class FarmRoom extends Room {
   }
 
   onOrder(client, data) {
-    this._tickClock();  // a moment of the day passes
+    this._tickClock(client);  // a moment of the day passes
     const player = this.state.players.get(client.sessionId);
     if (!player) return { ok: false, reason: 'no-player' };
     const item = data && data.item;
@@ -1327,7 +1344,7 @@ class FarmRoom extends Room {
   }
 
   onGift(client, data) {
-    this._tickClock();  // a moment of the day passes
+    this._tickClock(client);  // a moment of the day passes
     const player = this.state.players.get(client.sessionId);
     if (!player) return { ok: false, reason: 'no-player' };
     const npcId = data.npc, item = data.item;
@@ -1375,7 +1392,7 @@ class FarmRoom extends Room {
   }
 
   onTalk(client, data) {
-    this._tickClock();  // a moment of the day passes
+    this._tickClock(client);  // a moment of the day passes
     const player = this.state.players.get(client.sessionId);
     if (!player) return { ok: false, reason: 'no-player' };
     const npcId = data.npc;
@@ -1394,7 +1411,7 @@ class FarmRoom extends Room {
 
   // Marriage — requires friendship >= 80 and a marriage-candidate NPC.
   onPropose(client, data) {
-    this._tickClock();  // a moment of the day passes
+    this._tickClock(client);  // a moment of the day passes
     const player = this.state.players.get(client.sessionId);
     if (!player) return { ok: false, reason: 'no-player' };
     const npcId = data.npc;
@@ -1476,7 +1493,13 @@ class FarmRoom extends Room {
         p.staminaMax = Math.min(STAMINA_MAX, (p.staminaMax || 100) + STAMINA_TRAIN_RATE);
       }
       p.todayWork = 0;
-      p.energy = Math.min(p.staminaMax || 100, p.energy + STAMINA_REST_RATE);
+      if (p.passedOut) {
+        // SF87 — passing out at 2 AM: the next morning's energy is half the
+        // stamina ceiling, not the normal rest.
+        p.energy = Math.floor((p.staminaMax || 100) / 2);
+      } else {
+        p.energy = Math.min(p.staminaMax || 100, p.energy + STAMINA_REST_RATE);
+      }
       // Stardew shipping bin: overnight payment for whatever was shipped today
       if (p.shippingBin) {
         let total = 0, count = 0;
@@ -1514,12 +1537,17 @@ class FarmRoom extends Room {
       summary = this._dailyLedger.get(client.sessionId) || null;
       this._dailyLedger.delete(client.sessionId);
     }
+    const advancePlayer = client ? this.state.players.get(client.sessionId) : null;
+    const passedOut = !!(advancePlayer && advancePlayer.passedOut);
+    const creditsLost = passedOut ? (advancePlayer.passOutCreditsLost || 0) : 0;
+    if (advancePlayer) { advancePlayer.passedOut = false; advancePlayer.passOutCreditsLost = 0; }
     if (client && client.send) {
       client.send('daySummary', {
         day: this.state.day, season: this.state.season,
         festival: this.state.festival, festivalPhase: this.state.festivalPhase,
         weather: this.state.weather, forecast: this.state.forecast,
         ngPlus: (() => { const p = this.state.players.get(client.sessionId); return p ? p.ngPlus : 0; })(),
+        passedOut, creditsLost,
         ledger: summary || { earned: 0, spent: 0, harvested: 0, sold: 0, fished: 0, mined: 0, gifts: 0, shipped: 0 },
       });
     }
@@ -1583,7 +1611,7 @@ class FarmRoom extends Room {
 
   // ── Livestock ──
   onBuyAnimal(client, data) {
-    this._tickClock();  // a moment of the day passes
+    this._tickClock(client);  // a moment of the day passes
     const player = this.state.players.get(client.sessionId);
     if (!player) return { ok: false, reason: 'no-player' };
     const species = data.species, qty = data.quantity || 1;
@@ -1600,7 +1628,7 @@ class FarmRoom extends Room {
   }
 
   onFeedAnimal(client, data) {
-    this._tickClock();  // a moment of the day passes
+    this._tickClock(client);  // a moment of the day passes
     const player = this.state.players.get(client.sessionId);
     if (!player) return { ok: false, reason: 'no-player' };
     const species = data.species;
@@ -1615,7 +1643,7 @@ class FarmRoom extends Room {
   // ── Fishing (minigame): cast at the shore, catch fish for credits ──
   // Deterministic-ish catch table; costs a little energy. Daily luck capped.
   onFish(client, data) {
-    this._tickClock();  // a moment of the day passes
+    this._tickClock(client);  // a moment of the day passes
     const player = this.state.players.get(client.sessionId);
     if (!player) return { ok: false, reason: 'no-player' };
     const rod = this._requireTool(player, 'rod', 'need-rod');
@@ -1644,7 +1672,7 @@ class FarmRoom extends Room {
   //    Harder veins take MORE swings to break and yield better ore. Once a
   //    vein breaks it resets, so you keep picking at the rock. ──
   onMine(client, data) {
-    this._tickClock();  // a moment of the day passes
+    this._tickClock(client);  // a moment of the day passes
     const player = this.state.players.get(client.sessionId);
     if (!player) return { ok: false, reason: 'no-player' };
     const pick = this._requireTool(player, 'pickaxe', 'need-pickaxe');
@@ -1698,7 +1726,7 @@ class FarmRoom extends Room {
   //      kept so the old button (and verify_mechanics) keep working.
   // Both fire a 'cook' quest event; the named one carries {dish, recipe}.
   onCook(client, data) {
-    this._tickClock();  // a moment of the day passes
+    this._tickClock(client);  // a moment of the day passes
     const player = this.state.players.get(client.sessionId);
     if (!player) return { ok: false, reason: 'no-player' };
     const inv = player.inventory;
@@ -1740,7 +1768,7 @@ class FarmRoom extends Room {
 
   // ── Storage chest (at home): keep harvests safe & organized ──
   onDeposit(client, data) {
-    this._tickClock();  // a moment of the day passes
+    this._tickClock(client);  // a moment of the day passes
     const player = this.state.players.get(client.sessionId);
     if (!player) return { ok: false, reason: 'no-player' };
     const item = data.item;
@@ -1754,7 +1782,7 @@ class FarmRoom extends Room {
   }
 
   onWithdraw(client, data) {
-    this._tickClock();  // a moment of the day passes
+    this._tickClock(client);  // a moment of the day passes
     const player = this.state.players.get(client.sessionId);
     if (!player) return { ok: false, reason: 'no-player' };
     const item = data.item;
@@ -1770,7 +1798,7 @@ class FarmRoom extends Room {
   // ── Tool upgrade (the smithy): pay credits to improve a tool's tier. ──
   // data.tool chooses which tool ('.hoe' default keeps old callers/tests alive).
   onUpgradeTool(client, data) {
-    this._tickClock();  // a moment of the day passes
+    this._tickClock(client);  // a moment of the day passes
     const player = this.state.players.get(client.sessionId);
     if (!player) return { ok: false, reason: 'no-player' };
     const tool = (data && data.tool) || 'hoe';
@@ -1794,7 +1822,7 @@ class FarmRoom extends Room {
 
   // ── Seasonal festival claim: attend once per festival for rewards ──
   onClaimFestival(client, data) {
-    this._tickClock();  // a moment of the day passes
+    this._tickClock(client);  // a moment of the day passes
     const player = this.state.players.get(client.sessionId);
     if (!player) return { ok: false, reason: 'no-player' };
     if (!this.state.festival) return { ok: false, reason: 'no-festival-today' };
