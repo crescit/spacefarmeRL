@@ -33,3 +33,6 @@ client/_qa/*.png
 # DSH agent run reports (local QA notes)
 client/_qa/*.dsh-report.md
 client/_qa/probe_*_tmp.mjs
+
+# dsh-runner logs
+runs/
