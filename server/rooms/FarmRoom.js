@@ -13,6 +13,7 @@ const { savePlayer, loadPlayer } = require('../persistence');
 // yearly festival dates all come from the single shared module. Inject a
 // different Calendar for tests/variants via FarmRoom.calendar or room.calendar.
 const { createCalendar, DEFAULT_CALENDAR } = require('../../shared/calendar.js');
+const { weatherFor, watersCrops } = require('../../shared/weather.js');
 const { aliens: ALIEN_DATA, doctrines: CONTACT_DOCTRINES } = require('../../shared/story/aliens.js');
 const { buildReckoning } = require('../../shared/story/reckoning.js');
 
@@ -166,6 +167,8 @@ class FarmState extends Schema {
     this.festivalClaimed = false;
     this.festivalPhase = 'none'; // M3: 'none' | 'setup' | 'feast' | 'afterglow'
     this.feastPeak = false;      // M3: the Earth Feast was served this festival day
+    this.weather = 'sun';        // B-612 weather service
+    this.forecast = 'sun';       // tomorrow's forecast
   }
 }
 defineTypes(FarmState, {
@@ -178,6 +181,8 @@ defineTypes(FarmState, {
   festivalClaimed: 'boolean', // someone claimed the festival reward today
   festivalPhase: 'string',    // M3: none|setup|feast|afterglow (drives the spectacle)
   feastPeak: 'boolean'        // M3: the feast has peaked this festival day
+  , weather: 'string'         // B-612 weather service
+  , forecast: 'string'        // tomorrow's forecast
 });
 
 // ── Friendship gift-affinity tables (single source: the StoryBank) ──
@@ -612,6 +617,7 @@ class FarmRoom extends Room {
     // reservation expired" and the game silently falls back offline.
     this.seatReservationTimeout = Number(process.env.COLYSEUS_SEAT_RESERVATION_TIME || 60);
     this.rng = Math.random;      // stochastic seam (see setRng)
+    this.weatherSeed = 1;        // B-612 weather service seed (not the shared random stream)
     this._persistence = true;   // live room: save/load on join/leave/advance
     // empty simulation tick (colyseus 0.17 signature: (callback, delay));
     // day-advance is message-driven via onAdvanceDay, so nothing runs here.
@@ -849,7 +855,7 @@ class FarmRoom extends Room {
   // Seed (or clear) the stochastic seam. Harnesses built via
   // Object.create(FarmRoom.prototype) never run onCreate, so _rand falls back
   // to Math.random when no rng was injected — live server unchanged.
-  setRng(seed) { this.rng = (seed == null) ? Math.random : mulberry32(seed); }
+  setRng(seed) { this.rng = (seed == null) ? Math.random : mulberry32(seed); this.weatherSeed = (seed == null) ? 1 : seed; }
   _rand() { return (this.rng || Math.random)(); }
 
   // ── P3: day ledger + milestones ──
@@ -1051,7 +1057,11 @@ class FarmRoom extends Room {
     const tile = farm?.tiles.find(t => t.x === data.tileX && t.y === data.tileY);
     const player = this.state.players.get(client.sessionId);
     if (!(tile && (tile.type === 'seeded' || tile.type === 'growing'))) return { ok: false, reason: 'bad-tile' };
-    if (tile.watered) return { ok: false, reason: 'already-watered' };
+    if (tile.watered) {
+      // A tile already watered (e.g. by rain) can be watered again — reward is unchanged (watered shaping is 0.0).
+      tile.watered = true;
+      return { ok: true, energy: player.energy, waterLevel: player.waterLevel };
+    }
     const tool = this._requireTool(player, 'watering', 'need-watering-can');
     if (!tool.ok) return tool;
     if (player.waterLevel < WATER_USE_COST) {
@@ -1353,6 +1363,8 @@ class FarmRoom extends Room {
     }
     else if (this.state.festivalPhase === 'setup' || this.state.festivalPhase === 'feast') this._applyFestivalPhase('afterglow');
     else if (this.state.festivalPhase === 'afterglow') this._applyFestivalPhase('none');
+    this.state.weather = weatherFor(this.weatherSeed, this.state.day, this.state.season, !!festival);
+    this.state.forecast = weatherFor(this.weatherSeed, this.state.day + 1, cal.seasonIndex(this.state.day + 1), !!cal.festivalForDay(this.state.day + 1));
     this.state.farms.forEach((farm) => {
       if (!farm || !farm.tiles) return;
       // Growth pacing and maturity both come from the calendar service — one
@@ -1373,6 +1385,16 @@ class FarmRoom extends Room {
         tile.watered = false;
       }
     });
+    // Rain (or storm) waters the fields for tonight's growth — applies after the
+    // growth loop has cleared watered flags.
+    if (watersCrops(this.state.weather)) {
+      this.state.farms.forEach((farm) => {
+        if (!farm || !farm.tiles) return;
+        for (const tile of farm.tiles) {
+          if (tile.type === 'seeded' || tile.type === 'growing') tile.watered = true;
+        }
+      });
+    }
     this.state.players.forEach((p) => {
       if (!p) return;
       // Stamina, not a tax. Resting returns STAMINA_REST_RATE toward your
@@ -1411,6 +1433,7 @@ class FarmRoom extends Room {
       client.send('daySummary', {
         day: this.state.day, season: this.state.season,
         festival: this.state.festival, festivalPhase: this.state.festivalPhase,
+        weather: this.state.weather, forecast: this.state.forecast,
         ngPlus: (() => { const p = this.state.players.get(client.sessionId); return p ? p.ngPlus : 0; })(),
         ledger: summary || { earned: 0, spent: 0, harvested: 0, sold: 0, fished: 0, mined: 0, gifts: 0 },
       });
