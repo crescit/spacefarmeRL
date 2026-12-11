@@ -3080,6 +3080,50 @@ const PLAYABLE_TEXTURES = {
 };
 
 
+// ══ SF93 — tool swing frames: player.swing.<tool>.<dir>.<0..2> (64x80, same
+//    canvas as the walk frames so a scene can swap textures in place).
+//    Frame 0 = wind-up (tool raised behind), 1 = mid-arc over the shoulder,
+//    2 = strike (tool down in front). The arm is drawn in the suit colour from
+//    the shoulder to the grip, so the motion reads as the body doing it. ──
+const SWING_TOOLS = { hoe: 'item.hoe', watering: 'item.watering', pickaxe: 'item.pickaxe', rod: 'item.rod' };
+// per direction: shoulder point, hand point per frame, tool angle per frame (deg), tool behind body?
+const SWING_POSE = {
+  right: { sh: [34, 38], hand: [[30, 22], [44, 30], [46, 50]], ang: [-120, -45, 35], behind: [true, false, false] },
+  front: { sh: [40, 38], hand: [[42, 20], [46, 34], [38, 56]], ang: [-150, -60, 10], behind: [true, false, false] },
+  back:  { sh: [24, 38], hand: [[22, 22], [20, 30], [26, 46]], ang: [-30, -100, 150], behind: [false, false, false] },
+};
+function blitRotated(dst, src, hx, hy, ox, oy, deg, scale = 1) {
+  // place src so its grip point (ox,oy) lands on (hx,hy), rotated by deg; inverse-mapped nearest sampling
+  const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), R = Math.hypot(src.width, src.height) * scale;
+  for (let y = Math.floor(hy - R); y <= hy + R; y++) for (let x = Math.floor(hx - R); x <= hx + R; x++) {
+    if (x < 0 || y < 0 || x >= dst.W || y >= dst.H) continue;
+    const dx = (x + 0.5 - hx) / scale, dy = (y + 0.5 - hy) / scale;
+    const sx = Math.floor(c * dx + s * dy + ox), sy = Math.floor(-s * dx + c * dy + oy);
+    const p = px(src, sx, sy); if (p[3] > 0) dst.blend((y * dst.W + x) * 4, p, p[3] / 255);
+  }
+}
+function makeSwingFrame(tool, dir, f) {
+  const mirror = dir === 'left', pose = SWING_POSE[mirror ? 'right' : dir];
+  const body = PLAYER_FRAMES[`${mirror ? 'right' : dir}_0`], icon = ITEM_ICONS[SWING_TOOLS[tool]];
+  const base = hexRGB(PLAYER_COLOR), arm = [shade(base, 0.9), shade(base, 0.6)];
+  const cv = paintSurface(64, 80, (P) => {
+    const [hx, hy] = pose.hand[f], [sx, sy] = pose.sh;
+    const drawTool = () => blitRotated(P, icon, hx, hy, 9, 26, pose.ang[f], tool === 'watering' ? 1.0 : 1.45);
+    if (pose.behind[f]) drawTool();
+    for (let y = 0; y < 80; y++) for (let x = 0; x < 64; x++) { const p = px(body, x, y); if (p[3]) P.blend((y * 64 + x) * 4, p, p[3] / 255); }
+    if (!pose.behind[f]) drawTool();
+    P.ell(hx, hy, 3.2, 3.2, arm[0], arm[1]);                    // gloved hand on the grip
+  });
+  if (!mirror) return cv;
+  return paintSurface(64, 80, (P) => { for (let y = 0; y < 80; y++) for (let x = 0; x < 64; x++) {
+    const p = px(cv, 63 - x, y); if (p[3]) P.blend((y * 64 + x) * 4, p, p[3] / 255); } });
+}
+const SWING_TEXTURES = {};
+for (const tool of Object.keys(SWING_TOOLS)) for (const dir of ['front', 'back', 'left', 'right']) for (let f = 0; f < 3; f++) {
+  SWING_TEXTURES[`player.swing.${tool}.${dir}.${f}`] = makeSwingFrame(tool, dir, f);
+}
+Object.assign(PLAYABLE_TEXTURES, SWING_TEXTURES);
+
 const TEXTURES = {
   ...PLAYABLE_TEXTURES,
   'ship.droid': GUIDE_DROID,
@@ -3241,5 +3285,5 @@ export {
   planetSprite, makeNebula, makeVignette, makeScanlines,
   makeSky, makeFog, makeMeteor, makeFlora, upscale2x,
   HOUSE_C,
-  CROP_STAGES, CROP_ART, ITEM_ICONS, PLAYABLE_TEXTURES,
+  CROP_STAGES, CROP_ART, ITEM_ICONS, PLAYABLE_TEXTURES, SWING_TEXTURES,
 };

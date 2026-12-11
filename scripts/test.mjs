@@ -39,6 +39,7 @@ const offline = [
   'tests/verify_art_icons.mjs',
   'tests/verify_art_ui.mjs',
   'tests/verify_art_weather.mjs',
+  'tests/verify_art_swing.mjs',
   'tests/verify_item_catalog.mjs',
   'tests/verify_clock.mjs',
   'tests/verify_weather.mjs',

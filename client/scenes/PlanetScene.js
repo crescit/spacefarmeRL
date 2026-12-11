@@ -2975,6 +2975,18 @@ rations, and your name on the manifest.
     // Hold the working arc long enough to read at normal play speed and in
     // captured footage; the old 130 ms / 26° twitch looked like an equip-only
     // pose at common 12–30 fps recording rates.
+    // SF93: play the drawn 3-frame swing on the player when one exists for this
+    // tool + facing; update() leaves the texture alone until _swingUntil passes.
+    const key = (f) => `player.swing.${this.equipped}.${this.playerDir}.${f}`;
+    if (this.textures.exists(key(0))) {
+      const step = 90;
+      this._swingUntil = this.time.now + step * 3;
+      this.toolSpr.setVisible(false);
+      [0, 1, 2].forEach((f) => this.time.delayedCall(f * step, () => {
+        if (this.playerSpr && this.time.now <= this._swingUntil) this.playerSpr.setTexture(key(f));
+      }));
+      return;
+    }
     this.toolSpr.setAngle(42);
     this.tweens.add({ targets: this.toolSpr, angle: 0, duration: 260, ease: 'Back.easeOut' });
   }
@@ -3399,8 +3411,10 @@ rations, and your name on the manifest.
     // player texture — 32×32 walk cycle when moving, idle frame when stopped
     const moving = !!dx || !!dy;
     const fKey = moving ? Math.floor(time / 110) % 3 : 0;
-    this.playerSpr.setTexture(`player.${this.playerDir}_${fKey}`);
-    this._updateToolSprite();
+    if (!(this._swingUntil && this.time.now < this._swingUntil)) {   // SF93: don't stomp a swing in progress
+      this.playerSpr.setTexture(`player.${this.playerDir}_${fKey}`);
+      this._updateToolSprite();
+    }
 
     // camera target follows player (world-local → scene coords)
     this.camTarget.setPosition(this.playerSpr.x + this.worldX, this.playerSpr.y + this.worldY);
