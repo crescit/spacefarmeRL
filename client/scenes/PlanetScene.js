@@ -18,6 +18,9 @@ import { DialoguePanel } from '../systems/DialoguePanel.js';
 import { preloadPainted, paintedPortrait, paintedBackdrop, SEASON_PLATES } from '../systems/PaintedArt.js';
 import { AudioSystem } from '../systems/AudioSystem.js';
 import { reducedMotion, setReducedMotion } from '../systems/Motion.js';
+// SF101 — the feel toolkit: puff / squash / flyToBag / popText on every
+// SUCCESS action path (never on refusal toasts — those stay quiet).
+import { puff, squash, flyToBag, popText } from '../systems/Juice.js';
 import { questView, questChip, QUESTS, QUEST_ORDER, rewardLine } from '../systems/QuestSystem.js';
 import { calendar, SEASON_NAMES, DAYS_PER_SEASON } from '../systems/CalendarService.js';
 import { schemaEntries } from '../systems/NetworkSystem.js';
@@ -4499,6 +4502,8 @@ rations, and your name on the manifest.
         if (netTill && netTill.connected) netTill.send('till', { tileX: s.x, tileY: s.y });
         this._swingTool();                            // the hoe swings as it tills
         this._tileFX(s.x, s.y, 'till');               // dust rings off the hoe
+        puff(this, s.x * T + T / 2, s.y * T + T / 2, { color: 0xb89a7a, n: 6 });   // SF101 dust puff
+        squash(this, this.playerSpr);                 // SF101 the till thud lands in the body
         if (this.audio) this.audio.sfx('till', { volume: 0.45 });   // SF25 soft till thunk
         this.showToast('Tilled the cosmic soil');
         break;
@@ -4531,6 +4536,7 @@ rations, and your name on the manifest.
           this._swingTool();                          // the can tips as it waters
           this._tileFX(s.x, s.y, 'water');            // a dew-ring on the shoot
           this._waterGlint(s.x, s.y);                 // SF30 dew motes rise + fade
+          puff(this, s.x * T + T / 2, s.y * T + T / 2, { color: 0x6be7d0, n: 4 });   // SF101 teal spray
           if (this.audio) this.audio.sfx('glow');
           this.showToast('Watered with stardust dew');
           // SF65: the tank drains with each water action — the first time it
@@ -4552,6 +4558,11 @@ rations, and your name on the manifest.
         const cs = CROP_SEASONS[s.crop] || { regrow: false };
         this.credits = (this.credits || 0) + info.sellPrice;
         this._tileFX(s.x, s.y, 'harvest');             // a reaping flash
+        // SF101 — the harvest answers twice: the crop sprite pops, then the
+        // item icon arcs into the bag while the amber credit total rises.
+        squash(this, ft.cropSpr);
+        flyToBag(this, s.x * T + T / 2, s.y * T + T / 2, tex('item.' + s.crop));
+        popText(this, s.x * T + T / 2, s.y * T - 6, `+${info.sellPrice} CR`, { color: '#f7d698' });
         if (cs.regrow) {
           // continuous crop stays planted & regrows (needs watering again)
           s.type = 'growing'; s.growth = 0; s.watered = false; s.crop = s.crop;
@@ -4588,6 +4599,7 @@ rations, and your name on the manifest.
     this._burnEnergy(this._energyCost('plant', 5));        // planting is bare-handed
     this._setCropSprite(ft);                               // SF30 crop sprite (sways)
     this._setDebrisSprite(ft);   // SF98 debris rides along on every crop refresh
+    squash(this, ft.cropSpr, { x: 1.18, y: 0.8, ms: 110 });   // SF101 the seedling pops in
     this._tileFX(s.x, s.y, 'plant');                   // a gold glint in the soil
     const net = window.SpaceFarmer.net;
     if (net && net.connected) net.send('plant', { tileX: s.x, tileY: s.y, crop: key });
@@ -5391,6 +5403,7 @@ rations, and your name on the manifest.
         this.inventory[item] = (this.inventory[item] || 0) - (r.qty || 1);
         if (this.audio) this.audio.sfx('sell', { volume: 0.4 });   // SF25 coin ping
         this._popReward(this.playerSpr.x, this.playerSpr.y - 40, `+${r.credits} CR`, '#f7d698');
+        popText(this, this.playerSpr.x, this.playerSpr.y - 40, `+${r.credits} CR`, { color: '#f7d698' });   // SF101 the sale answers at the player
         this.showToast(`Sold 1 ${item.replace(/-/g, ' ')} for +${r.credits} CR.`);
       } else if (r && r.reason === 'need-item') {
         this.showToast(`You no longer hold ${item}.`);
@@ -5462,6 +5475,7 @@ rations, and your name on the manifest.
       if (r && r.ok) {
         this.inventory[item] = (this.inventory[item] || 0) - (r.qty || shipQty);
         if (this.audio) this.audio.sfx('sell', { volume: 0.4 });
+        popText(this, this.playerSpr.x, this.playerSpr.y - 40, `+${r.credits ?? r.qty ?? shipQty} CR shipped`, { color: '#f7d698' });   // SF101 ship answers with the total
         this.showToast('Shipped — paid at dawn');
       } else if (r && r.reason === 'need-item') {
         this.showToast(`You no longer hold ${item}.`);
@@ -5497,6 +5511,7 @@ rations, and your name on the manifest.
       }
       if (shipped > 0) {
         if (this.audio) this.audio.sfx('sell', { volume: 0.4 });
+        popText(this, this.playerSpr.x, this.playerSpr.y - 40, `+${shipped} shipped`, { color: '#f7d698' });   // SF101 the crate load answers at the player
         this.showToast('Shipped — paid at dawn');
       } else {
         this.showToast('The shipping bin would not take that.');
