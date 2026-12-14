@@ -27,6 +27,7 @@ ACTION_LABELS = (
     "ship",
     "place",
     "craft",
+    "forage",
 )
 ANIMALS = ("chicken", "cow", "sheep")
 TOOLS_ORDER = ("", "hoe", "watering", "pickaxe", "rod")
@@ -209,6 +210,10 @@ class MacroActionCodec:
             return {"type": "place", "tileX": x, "tileY": y}
         if action == "craft":
             return {"type": "craft", "recipe": "sprinkler"}
+        if action == "forage":
+            spots = sorted(((obs.get("state") or {}).get("world") or {}).get("forage") or {})
+            x, y = (int(v) for v in spots[0].split("-")[-2:]) if spots else (0, 0)
+            return {"type": "forage", "x": x, "y": y}
         if action in {"sell", "ship"}:
             item = next((name for name in self.saleable if self._count(obs, name) > 0), "space-wheat")
             return {"type": action, "item": item, "quantity": 1}
@@ -301,6 +306,7 @@ class MacroActionCodec:
         allowed["sell"] = int(any(self._count(obs, name) > 0 for name in self.saleable))
         allowed["ship"] = int(any(self._count(obs, name) > 0 for name in self.saleable))
         allowed["place"] = int(self._count(obs, "sprinkler") > 0 and 0 in grid and float(obs.get("energy", 0)) > 0)
+        allowed["forage"] = int(bool(((obs.get("state") or {}).get("world") or {}).get("forage")))
         allowed["craft"] = int(self._count(obs, "nickel-iron") >= 2 and self._count(obs, "silicon-carbide") >= 1)
         allowed["buy"] = int(float(obs.get("credits", 0)) >= 5)
         allowed["fish"] = int(energy >= 10 and equipped == "rod")

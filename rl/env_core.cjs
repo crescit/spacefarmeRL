@@ -19,6 +19,7 @@ const {
   WATER_TANK_MAX, WATER_USE_COST, CLOCK_TICK, DUSK, STAMINA_REST_RATE,
   STAMINA_TRAIN_RATE, STAMINA_MAX,
 } = require(path.join(__dirname, '..', 'server', 'rooms', 'FarmRoom.js'));
+const { FORAGE, FORAGE_PRICE, forageSpots, forageKey } = require(path.join(__dirname, '..', 'shared', 'forage.js'));
 const { MapSchema, ArraySchema } = require('@colyseus/schema');
 // tank capacity by can tier (mirror of server tankMaxFor, tolerant of MapSchema
 // and plain-object tools maps) — obs strings and the fresh-player briefing use it
@@ -54,6 +55,7 @@ const ITEMS = [
   'data-crystal', 'rare-mineral', 'weeds', 'flowers',
   'sprinkler',
   'seed-space-wheat', 'seed-star-berry', 'seed-moon-melon', 'seed-plasma-tomato', 'seed-nebula-pepper', 'seed-glow-kelp',
+  'star-blossom', 'dew-sprout', 'sun-pod', 'glass-shell', 'ember-cap', 'dusk-nut', 'frost-lichen', 'ice-crystal',
 ];
 const TILE_STATE = { empty: 0, tilled: 1, seeded: 2, growing: 3, mature: 4 };
 const CROP_ID = { '': 0, 'space-wheat': 1, 'star-berry': 2, 'moon-melon': 3, 'plasma-tomato': 4, 'nebula-pepper': 5, 'glow-kelp': 6 };
@@ -312,6 +314,7 @@ function toolArgsToNative(name, args = {}) {
   }
   if (name === 'sell') return { type: 'sell', item: String(a.item), quantity: Number(a.quantity ?? 1) };
   if (name === 'ship') return { type: 'ship', item: String(a.item), quantity: Number(a.quantity ?? 1) };
+  if (name === 'forage') return { type: 'forage', x: Number(a.x), y: Number(a.y) };
   if (name === 'buy_animal') return { type: 'buyAnimal', species: String(a.species), quantity: Number(a.quantity ?? 1) };
   if (name === 'feed') return { type: 'feedAnimal', species: String(a.species) };
   if (name === 'fish') return { type: 'fish', spot: String(a.spot || 'stardust'), night: !!a.night };
@@ -346,6 +349,7 @@ const ACTION_DEFINITIONS = Object.freeze({
   till: actionDefinition('Till one empty tile with the equipped hoe.', coordParameters),
   sell: actionDefinition('Sell owned inventory at the fixed market price.', { type: 'object', additionalProperties: false, properties: { item: { type: 'string', enum: SALEABLE }, quantity: { type: 'integer', minimum: 1 } }, required: ['item', 'quantity'] }),
   ship: actionDefinition('Ship owned inventory to the shipping bin; paid out on the next day advance.', { type: 'object', additionalProperties: false, properties: { item: { type: 'string', enum: SALEABLE }, quantity: { type: 'integer', minimum: 1 } }, required: ['item', 'quantity'] }),
+  forage: actionDefinition('Forage a today-spawned spot; the item is added to inventory and the spot disappears.', { type: 'object', additionalProperties: false, properties: { x: { type: 'integer', minimum: 0, maximum: 60 }, y: { type: 'integer', minimum: 0, maximum: 30 } }, required: ['x', 'y'] }),
   place: actionDefinition('Place a sprinkler on an empty, debris-free tile; waters the four orthogonal seeded or growing neighbours overnight.', coordParameters),
   craft: actionDefinition('Craft a sprinkler from 2 nickel-iron and 1 silicon-carbide.', { type: 'object', additionalProperties: false, properties: { recipe: { type: 'string', enum: ['sprinkler'] } }, required: ['recipe'] }),
   order: actionDefinition('Place a funded Grand Exchange order. Sell orders require owned inventory; buy orders require credits. Unmatched orders earn nothing and do not advance sell quests.', { type: 'object', additionalProperties: false, properties: { data: { type: 'object', additionalProperties: false, properties: { item: { type: 'string' }, quantity: { type: 'integer', minimum: 1 }, price: { type: 'number', exclusiveMinimum: 0 }, type: { type: 'string', enum: ['buy', 'sell'] } }, required: ['item', 'quantity', 'price', 'type'] } }, required: ['data'] }),
@@ -386,7 +390,7 @@ const DEFAULT_REWARD = {
   successBonus: 50,      // task goal achieved → episode ends
 };
 const clockedActions = new Set([
-  'plant', 'water', 'harvest', 'till', 'sell', 'ship', 'place', 'craft', 'order', 'buy', 'gift',
+  'plant', 'water', 'harvest', 'till', 'sell', 'ship', 'forage', 'place', 'craft', 'order', 'buy', 'gift',
   'talk', 'propose', 'buyAnimal', 'feedAnimal', 'fish', 'mine', 'cook',
   'deposit', 'withdraw', 'upgradeTool', 'equip', 'fillWater', 'claimFestival',
 ]);
@@ -548,6 +552,8 @@ class FarmEnv {
       players: new MapSchema(), farms: new MapSchema(), orders: new ArraySchema(),
       day: 1, time: 0, isDay: true, season: 0, festival: false, festivalClaimed: false,
       festivalPhase: 'none', feastPeak: false,
+      weather: 'sun', forecast: 'sun',
+      forage: new MapSchema(),
     };
     // inject OUR calendar into the room so every handler (season, maturity,
     // festivals) answers from the same service the env was built with.
@@ -633,6 +639,7 @@ class FarmEnv {
       // Lossless maps/records are the public observation. inventoryVector and
       // the compact farm arrays are derived conveniences for numeric learners.
       inventory, storage, inventoryVector,
+      forage: (() => { const out = {}; if (st.forage && typeof st.forage.forEach === 'function') st.forage.forEach((v, k) => { out[k] = v; }); return out; })(),
       farm: Array.from(f.tiles, (tile) => ({
         x: tile.x, y: tile.y, type: tile.type, crop: tile.crop,
         growthDay: tile.growthDay, watered: !!tile.watered,
@@ -742,6 +749,11 @@ class FarmEnv {
       if (this.room.state[key] !== undefined) clone.room.state[key] = this.room.state[key];
     }
     if (snapshot.rngState != null) clone.room.setRngState(snapshot.rngState);
+    if (snapshot.world && snapshot.world.forage) {
+      const forage = new MapSchema();
+      for (const [k, v] of Object.entries(snapshot.world.forage)) forage.set(k, v);
+      clone.room.state.forage = forage;
+    }
     clone.steps = this.steps;
     const outcome = clone.step(action);
     const answer = {
@@ -814,6 +826,10 @@ class FarmEnv {
         return ok
           ? `You set ${action.item || 'goods'}${action.quantity ? ` x${action.quantity}` : ''} into the shipping bin; the colony will pay overnight. Nothing leaves your hands today.`
           : `The bin refuses that — or you no longer hold it.`;
+      case 'forage':
+        return ok
+          ? `You lift the ${action.x}:${action.y} forage spot; the ${info.result && info.result.item || 'find'} goes into your bag and the spot vanishes.`
+          : `Nothing grows at ${action.x}:${action.y} today — or you are holding nothing there.`;
       case 'place':
         return ok
           ? `You set the sprinkler down${place}; the hidden roots drink tonight, and the four neighbours wake moist.`
@@ -1126,6 +1142,11 @@ class FarmEnv {
     if (raw.payload.world) {
       for (const k of ['day', 'time', 'season', 'isDay', 'festival', 'festivalClaimed']) {
         if (raw.payload.world[k] !== undefined) room.state[k] = raw.payload.world[k];
+      }
+      if (raw.payload.world.forage) {
+        const forage = new MapSchema();
+        for (const [k, v] of Object.entries(raw.payload.world.forage)) forage.set(k, v);
+        room.state.forage = forage;
       }
     }
     if (raw.payload.rngState != null) room.setRngState(raw.payload.rngState);

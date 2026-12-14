@@ -37,7 +37,7 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(facts["livestock"]["animals"]["chicken"]["cost"], 100)
             self.assertEqual(len(facts["firstContact"]["aliens"]), 8)
             self.assertEqual(len(facts["firstContact"]["doctrines"]), 5)
-            self.assertEqual(len(bridge.spec["actions"]), 29)
+            self.assertEqual(len(bridge.spec["actions"]), 30)
 
     def test_checkpoint_round_trip(self):
         with tempfile.TemporaryDirectory() as directory:

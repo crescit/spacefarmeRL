@@ -1,7 +1,7 @@
 // FarmRoom.js — Colyseus room for Space Farmer
 // Each room = one planet instance with up to 16 players
 const { Room } = require('@colyseus/core');
-const { Schema, ArraySchema, Encoder, defineTypes } = require('@colyseus/schema');
+const { Schema, ArraySchema, MapSchema, Encoder, defineTypes } = require('@colyseus/schema');
 // A populated 16-player room (each player owns a 64-tile farm plus story and
 // inventory maps) exceeds Colyseus' generic 8 KiB default full-state buffer.
 // Reserve enough for the documented room capacity so joins never trigger a
@@ -14,6 +14,16 @@ const { savePlayer, loadPlayer } = require('../persistence');
 // different Calendar for tests/variants via FarmRoom.calendar or room.calendar.
 const { createCalendar, DEFAULT_CALENDAR } = require('../../shared/calendar.js');
 const { weatherFor, watersCrops } = require('../../shared/weather.js');
+const { FORAGE, FORAGE_PRICE, forageSpots, forageKey } = require('../../shared/forage.js');
+
+// SF89 — fixed world forage spots (outside the farm and town).
+// Forest band x 44–60, y 8–30; lake shore band x 20–40, y 2–10.
+const FORAGE_SPOTS = [
+  { x: 44, y: 10 }, { x: 47, y: 12 }, { x: 50, y: 15 }, { x: 53, y: 18 }, { x: 56, y: 21 },
+  { x: 59, y: 24 }, { x: 60, y: 28 }, { x: 46, y: 27 }, { x: 52, y: 9 }, { x: 58, y: 13 },
+  { x: 20, y: 3 }, { x: 23, y: 4 }, { x: 27, y: 5 }, { x: 30, y: 6 }, { x: 33, y: 7 },
+  { x: 36, y: 8 }, { x: 39, y: 9 }, { x: 40, y: 10 }, { x: 22, y: 8 }, { x: 35, y: 2 },
+];
 const { aliens: ALIEN_DATA, doctrines: CONTACT_DOCTRINES } = require('../../shared/story/aliens.js');
 const { buildReckoning } = require('../../shared/story/reckoning.js');
 
@@ -179,6 +189,7 @@ class FarmState extends Schema {
     this.feastPeak = false;      // M3: the Earth Feast was served this festival day
     this.weather = 'sun';        // B-612 weather service
     this.forecast = 'sun';       // tomorrow's forecast
+    this.forage = {};            // SF89 — today's forage spots (forage-<day>-<x>-<y> → item)
   }
 }
 defineTypes(FarmState, {
@@ -193,6 +204,7 @@ defineTypes(FarmState, {
   feastPeak: 'boolean'        // M3: the feast has peaked this festival day
   , weather: 'string'         // B-612 weather service
   , forecast: 'string'        // tomorrow's forecast
+  , forage: { map: 'string' } // SF89 — forage key → item
 });
 
 // ── Friendship gift-affinity tables (single source: the StoryBank) ──
@@ -299,6 +311,7 @@ const GAME_ACTIONS = Object.freeze([
   { type: 'ship', handler: 'onShip', reply: true },
   { type: 'place', handler: 'onPlaceSprinkler', reply: true },
   { type: 'craft', handler: 'onCraft', reply: true },
+  { type: 'forage', handler: 'onForage', reply: true },
 ]);
 const GAME_ACTION_BY_TYPE = new Map(GAME_ACTIONS.map((action) => [action.type, action]));
 
@@ -437,6 +450,7 @@ const SELL_PRICES = Object.freeze({
   'nebula-marlin': 120, 'asteroid-dust': 40, 'nickel-iron': 75,
   'silicon-carbide': 110, 'void-diamond': 250, 'cooked-food': 40,
   ...DISH_SELL,
+  ...FORAGE_PRICE,
 });
 const MINING_INFO = Object.freeze({
   hardnessSwings: Object.freeze({ min: 3, max: 7 }),
@@ -699,6 +713,7 @@ class FarmRoom extends Room {
         day: this.state?.day, time: this.state?.time, season: this.state?.season,
         isDay: this.state?.isDay, festival: this.state?.festival,
         festivalClaimed: this.state?.festivalClaimed,
+        forage: this.state?.forage ? map(this.state.forage) : {},
       },
       farm: farm ? {
         tier: farm.tier, houseLevel: farm.houseLevel,
@@ -1214,6 +1229,22 @@ class FarmRoom extends Room {
     return { ok: true, item: data.item, qty, binValue };
   }
 
+  // ── SF89 — Forage spots (daily deterministic spawns) ──
+  onForage(client, data) {
+    this._tickClock(client);  // a moment of the day passes
+    const player = this.state.players.get(client.sessionId);
+    if (!player) return { ok: false, reason: 'no-player' };
+    const x = Math.floor(Number(data.x));
+    const y = Math.floor(Number(data.y));
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return { ok: false, reason: 'bad-coords', x: data.x, y: data.y };
+    const key = forageKey(this.state.day, x, y);
+    const item = this.state.forage ? this.state.forage.get(key) : null;
+    if (!item) return { ok: false, reason: 'no-forage', x, y };
+    player.inventory.set(item, (player.inventory.get(item) || 0) + 1);
+    this.state.forage.delete(key);
+    return { ok: true, item, x, y };
+  }
+
   // ── Crafting (the workshop): sprinklers from raw ore. ──
   // recipe 'sprinkler' — 2 nickel-iron + 1 silicon-carbide → 1 sprinkler.
   onCraft(client, data) {
@@ -1497,6 +1528,13 @@ class FarmRoom extends Room {
     else if (this.state.festivalPhase === 'afterglow') this._applyFestivalPhase('none');
     this.state.weather = weatherFor(this.weatherSeed, this.state.day, this.state.season, !!festival);
     this.state.forecast = weatherFor(this.weatherSeed, this.state.day + 1, cal.seasonIndex(this.state.day + 1), !!cal.festivalForDay(this.state.day + 1));
+    // SF89 — each day the forage spots are re-rolled (old spots replaced).
+    if (!this.state.forage) this.state.forage = new MapSchema();
+    this.state.forage.clear();
+    const spots = forageSpots(this.weatherSeed, this.state.day, this.state.season, FORAGE_SPOTS);
+    for (const spot of spots) {
+      this.state.forage.set(forageKey(this.state.day, spot.x, spot.y), spot.item);
+    }
     this.state.farms.forEach((farm) => {
       if (!farm || !farm.tiles) return;
       // Growth pacing and maturity both come from the calendar service — one

@@ -43,6 +43,7 @@ const offline = [
   'tests/verify_art_swing.mjs',
   'tests/verify_clock.mjs',
   'tests/verify_forage.mjs',
+  'tests/verify_forage_rules.mjs',
   'tests/verify_weather.mjs',
   'tests/verify_hotbar.mjs',
   'tests/verify_inventory_grid.mjs',

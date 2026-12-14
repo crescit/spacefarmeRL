@@ -30,8 +30,9 @@ console.log('== Seed ids in RL observation vector ==');
 for (const id of seedIds) {
   check(`ITEMS contains ${id}`, ITEMS.includes(id));
 }
-// appended at the END, after the original vocabulary
-check('seeds appended at end', ITEMS.slice(-6).join(',') === seedIds.join(','));
+// appended after the original vocabulary (later batches append more after them)
+const firstSeed = ITEMS.indexOf(seedIds[0]);
+check('seeds appended after the original vocabulary', firstSeed > ITEMS.indexOf('flowers') && ITEMS.slice(firstSeed, firstSeed + 6).join(',') === seedIds.join(','));
 
 console.log('== ItemCatalog entries ==');
 for (const crop of crops) {
