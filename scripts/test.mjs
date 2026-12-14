@@ -52,6 +52,7 @@ const offline = [
   'tests/verify_shipping_rules.mjs',
   'tests/verify_seed_packets.mjs',
   'tests/verify_debris.mjs',
+  'tests/verify_debris_wired.mjs',
   'tests/verify_sprinklers.mjs',
   'tests/verify_pass_out.mjs',
 ];

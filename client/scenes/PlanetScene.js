@@ -4108,18 +4108,22 @@ rations, and your name on the manifest.
       if (!local) continue;
       const type = tile.type || 'empty';
       const watered = !!tile.watered;
+      const debris = tile.debris || '';
       if (local.state.type !== type || local.state.watered !== watered ||
           (local.state.crop || '') !== (tile.crop || '') ||
-          (local.state.growth || 0) !== (tile.growthDay || 0)) {
+          (local.state.growth || 0) !== (tile.growthDay || 0) ||
+          (local.state.debris || '') !== debris) {
         local.state.type = type;
         local.state.crop = tile.crop || '';
         local.state.watered = watered;
         local.state.growth = tile.growthDay || 0;
+        local.state.debris = debris;
         const isCropStage = type === 'seeded' || type === 'growing' || type === 'mature';
         local.img.setTexture(isCropStage ? (local.baseKey || tex('farm.empty'))
           : (TILE_FOR_STATE[type] || (() => local.baseKey))(local.x, local.y)
           || local.baseKey || tex('farm.empty'));
         this._setCropSprite(local);
+        this._setDebrisSprite(local);
       }
     }
   }
@@ -4157,6 +4161,31 @@ rations, and your name on the manifest.
     } else if (ft.cropSpr.texture.key !== key) {
       ft.cropSpr.setTexture(key);
       ft.cropSpr.y = py + ft.cropSpr.displayHeight / 2;
+    }
+  }
+
+  // ── SF98: debris sprite — a rock or weed tuft layered above the soil tile,
+  //    anchored bottom-center like the crop sprite so it sits ON the tile.
+  //    Cleared debris (state.debris === '') destroys the sprite; the server
+  //    sync copies tile.debris into local.state.debris so another farmer's
+  //    clearing (or a rejoin mid-season) stays honest on this screen too. ──
+  _setDebrisSprite(ft) {
+    const s = ft.state;
+    const px = ft.x * T + T / 2, py = ft.y * T + T / 2;
+    const kind = s.debris || '';
+    if (kind !== 'rock' && kind !== 'weed') {
+      if (ft.debrisSpr) { ft.debrisSpr.destroy(); ft.debrisSpr = null; }
+      return;
+    }
+    const key = tex('farm.' + kind);
+    if (!ft.debrisSpr || !ft.debrisSpr.active) {
+      ft.debrisSpr = this.add.image(px, py, key).setOrigin(0.5, 1);
+      ft.debrisSpr.setDepth(Math.floor(py / T) + 0.05);
+      this.world.add(ft.debrisSpr);
+      ft.debrisSpr.y = py + ft.debrisSpr.displayHeight / 2;   // no origin jump
+    } else if (ft.debrisSpr.texture.key !== key) {
+      ft.debrisSpr.setTexture(key);
+      ft.debrisSpr.y = py + ft.debrisSpr.displayHeight / 2;
     }
   }
 
@@ -4437,6 +4466,10 @@ rations, and your name on the manifest.
   }
   // SF20: human label for a farm tile state
   _tileActionLabel(s) {
+    // SF98: debris sits ABOVE the farm state on a tile — clearing it is the
+    // tile's action until it's gone (tilling a debris tile is refused).
+    if (s.debris === 'rock') return this.equipped === 'pickaxe' ? 'Break the rock' : 'Break the rock — equip the pickaxe';
+    if (s.debris === 'weed') return this.equipped === '' ? 'Pull the weeds' : 'Pull the weeds — hands free';
     switch (s.type) {
       case 'empty':   return this.equipped === 'hoe' ? 'Till the soil' : 'Till — equip the hoe';
       case 'tilled':  return this.inventory.seeds > 0 ? 'Plant a crop' : 'Plant — no seeds';
@@ -4516,6 +4549,7 @@ rations, and your name on the manifest.
           // continuous crop stays planted & regrows (needs watering again)
           s.type = 'growing'; s.growth = 0; s.watered = false; s.crop = s.crop;
           this._setCropSprite(ft);
+          this._setDebrisSprite(ft);   // SF98 debris rides along on every crop refresh
           const tag = 'it will regrow';
           const net3 = window.SpaceFarmer.net;
           if (net3 && net3.connected) net3.send('harvest', { tileX: s.x, tileY: s.y });
@@ -4526,6 +4560,7 @@ rations, and your name on the manifest.
           s.type = 'empty'; s.crop = ''; s.growth = 0; s.watered = false;
           ft.img.setTexture(ft.baseKey || tex('farm.empty'));
           this._setCropSprite(ft);   // SF30 the bare tile loses its crop sprite
+          this._setDebrisSprite(ft);   // SF98 debris rides along on every crop refresh
           const net4 = window.SpaceFarmer.net;
           if (net4 && net4.connected) net4.send('harvest', { tileX: s.x, tileY: s.y });
           if (this.audio) this.audio.sfx('harvest', { volume: 0.4 });
@@ -4545,6 +4580,7 @@ rations, and your name on the manifest.
     this.inventory.seeds--;
     this._burnEnergy(this._energyCost('plant', 5));        // planting is bare-handed
     this._setCropSprite(ft);                               // SF30 crop sprite (sways)
+    this._setDebrisSprite(ft);   // SF98 debris rides along on every crop refresh
     this._tileFX(s.x, s.y, 'plant');                   // a gold glint in the soil
     const net = window.SpaceFarmer.net;
     if (net && net.connected) net.send('plant', { tileX: s.x, tileY: s.y, crop: key });
@@ -4596,12 +4632,14 @@ rations, and your name on the manifest.
           s.growth++;
           s.type = 'growing';
           this._setCropSprite(ft);
+          this._setDebrisSprite(ft);   // SF98 debris rides along on every crop refresh
         } else if (s.type === 'growing' && s.watered) {
           s.growth++;
         }
         if (s.growth >= growTo && s.crop) {
           s.type = 'mature';
           this._setCropSprite(ft);
+          this._setDebrisSprite(ft);   // SF98 debris rides along on every crop refresh
       }
       s.watered = false;
     }

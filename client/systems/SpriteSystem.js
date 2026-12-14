@@ -3071,12 +3071,38 @@ const SHIP_BIN = makePaint32((P) => {
 const FX_RAIN = paintSurface(4, 18, (P) => { for (let y = 0; y < 18; y++) for (let x = 1; x < 3; x++) P.blend((y * 4 + x) * 4, [200, 232, 246], 0.15 + 0.7 * y / 17); });
 const FX_SPLASH = paintSurface(10, 5, (P) => { P.ell(5, 3, 4, 1.6, [210, 236, 246], [160, 210, 230]); P.ell(5, 3, 2.4, 0.9, [40, 60, 80], [40, 60, 80]); });
 const FARM_WET = paintSurface(32, 32, (P) => { for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) P.blend((y * 32 + x) * 4, [18, 26, 44], ((x * 7 + y * 13) % 5 === 0) ? 0.62 : 0.48); });
+// ── SF98 farm debris (32x32, painted over a clear canvas so the soil tile shows
+//    through): a slate boulder anchored to the tile bottom with a teal mineral
+//    fleck, and a tuft of dull colony-green weeds. Slate/teal, never fantasy
+//    wood or rust. ──
+const FARM_ROCK = makePaint32((P) => {
+  paPoly(P, [[4, 31], [5, 18], [12, 9], [22, 7], [30, 15], [29, 31]], PA_SLATE[0], PA_SLATE[1]);   // boulder body
+  paPoly(P, [[8, 31], [9, 22], [16, 13], [26, 12], [26, 31]], [128, 142, 164], [78, 92, 112]);      // lit face
+  P.ell(12, 14, 2.6, 1.6, [168, 182, 204], [120, 136, 160]);                                         // high sheen
+  P.ell(21, 19, 2.4, 1.7, PA_TEAL[0], PA_TEAL[1]);                                                   // teal mineral fleck
+  P.ell(22, 21, 1.1, 0.8, [210, 246, 246], [150, 210, 220]);                                         // fleck glint
+  P.box(6, 28, 27, 31, 1, [40, 52, 68], [26, 34, 50]);                                               // settled grit base
+});
+const FARM_WEED = makePaint32((P) => {
+  const DULL = [[112, 158, 116], [64, 108, 78]];       // dull colony green, not lush
+  const DULL_DEEP = [[78, 118, 88], [42, 78, 58]];
+  paLine(P, 12, 31, 9, 12, 1.2, DULL_DEEP);            // outer blades lean left
+  paLine(P, 20, 31, 24, 13, 1.2, DULL_DEEP);           // outer blades lean right
+  paLine(P, 16, 31, 14, 8, 1.1, DULL);                 // centre stalk
+  paLine(P, 16, 31, 20, 10, 1.0, DULL);
+  P.ell(9, 11, 1.8, 2.6, DULL[0], DULL_DEEP[1]);       // blade tips
+  P.ell(15, 7, 1.8, 2.6, DULL[0], DULL_DEEP[1]);
+  P.ell(21, 9, 1.8, 2.4, DULL[0], DULL_DEEP[1]);
+  P.ell(24, 12, 1.5, 2.0, DULL_DEEP[0], DULL_DEEP[1]);
+  P.ell(16, 30, 5, 2.2, PA_SOIL[0], PA_SOIL[1]);       // root shadow in the soil
+});
 const PLAYABLE_TEXTURES = {
   ...Object.fromEntries(Object.entries(CROP_STAGES).flatMap(([id, st]) => st.map((c, i) => [`crop.${id}.${i}`, c]))),
   ...ITEM_ICONS,
   'ui.slot': UI_SLOT, 'ui.slot_sel': UI_SLOT_SEL, 'ui.clock_plate': UI_CLOCK_PLATE,
   'decor.ship_bin': SHIP_BIN,
   'fx.rain': FX_RAIN, 'fx.splash': FX_SPLASH, 'farm.wet': FARM_WET,
+  'farm.rock': FARM_ROCK, 'farm.weed': FARM_WEED,
 };
 
 

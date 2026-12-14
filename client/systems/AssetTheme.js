@@ -97,6 +97,9 @@ export const THEME = {
     growing: 'tile.growing',
     mature: 'tile.mature',
     wet: 'farm.wet',
+    // SF98 debris sprites layered over the soil tile
+    rock: 'farm.rock',
+    weed: 'farm.weed',
   },
   // spaceship interior
   ship: {
