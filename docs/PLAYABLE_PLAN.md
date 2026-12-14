@@ -82,3 +82,25 @@ Farm expansion, crafting menu beyond sprinklers, fertilizer, museum/collections,
 
 Game first (user, 2026-12-10). RL reward/benchmark work is out of scope for this batch; rule cards only add the
 minimum env plumbing so the existing tests keep passing.
+
+## Batch 3 (2026-12-14): feel + fun, worker GLM (glm-5.3-flash)
+
+Grounded in real frames: HUD, hotbar, inventory and crop art exist. What still reads unfinished: actions have no
+feedback motion or sound, the bottom of the screen has two HUD strips, world labels clutter the map, and the
+loops that make Stardew sticky (fishing minigame, mine descent, skills) are missing.
+
+| Card | What | Depends |
+|---|---|---|
+| SF100 | `Juice.js`: pop-text, fly-to-bag, squash, puff, shake | |
+| SF101 | Juice on till/water/plant/harvest/ship/sell | SF100 |
+| SF102 | Sound pass: footsteps, tool hits, UI clicks | |
+| SF103 | One clean HUD: vertical stamina bar, old strip retired | |
+| SF104 | Control hint fixed (I = Pack), context hints | |
+| SF105 | World labels fade in on approach | |
+| SF106 | Inventory drag/reorder, pin to hotbar, tooltip box | |
+| SF107 | Fishing minigame model (pure) | |
+| SF108 | Fishing minigame on screen (feel only; server decides the catch) | SF107 |
+| SF109 | The Mines: floors, ore rocks, ladder (server) | |
+| SF110 | The Mines on screen: cave room | SF109 |
+| SF111 | Skills: farming/fishing/mining/foraging 1-10 with perks | |
+| SF112 | Skills page + level-up banner | SF111 |
