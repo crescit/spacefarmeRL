@@ -1145,6 +1145,33 @@ class PlanetScene extends Phaser.Scene {
     this.hudDay = this.add.text(width - 34, y, '', {
       ...f, fontSize: '12px', color: '#f8d797', align: 'right', stroke: '#061015', strokeThickness: 3,
     }).setOrigin(1, 0.5).setDepth(1000); screenFix.push(this.hudDay);
+    // ── SF103 — old telemetry strip retired (the "two strips at the bottom").
+    //    The objects stay (other code references them, e.g. closeAllPanels,
+    //    updateHUD) but they are no longer drawn: the clock plate carries the
+    //    date/time, and the vertical stamina bar carries the stamina number. ──
+    [this.hudBar, this.hudAccent, this.hudText, this.energyTrack, this.energyFill, this.hudDay]
+      .forEach(o => o && o.setVisible(false));
+    // ── SF103 — vertical stamina bar: 14x110 slate track just right of the
+    //    hotbar, a fill growing from the bottom (teal, amber < 55%, red < 25%),
+    //    an 'E' label above it, and the number shown only under 25%. ──
+    // Hotbar geometry lives below (hotY/slotW are declared with the hotbar
+    // block); mirror the values here so the bar can be built before them.
+    const hotbarY = height - 84;                 // = hotY below
+    const hotbarSlotW = 46;                      // = slotW below
+    const barX = width / 2 + 5 * hotbarSlotW + 14;   // just right of the 10-slot hotbar
+    const barY = hotbarY;                        // same centreline as the slots
+    const barH = 110, barW = 14;
+    const barTop = barY - barH / 2;
+    this.staminaTrack = this.add.rectangle(barX, barY, barW, barH, 0x0d2126, 0.94)
+      .setStrokeStyle(1, 0x6be7d0, 0.6).setOrigin(0.5, 0.5).setDepth(1001); screenFix.push(this.staminaTrack);
+    this.staminaFill = this.add.rectangle(barX, barY + barH / 2, barW, barH, 0x6be7d0, 1)
+      .setOrigin(0.5, 1).setDepth(1002); screenFix.push(this.staminaFill);
+    this.staminaLabel = this.add.text(barX, barTop - 9, 'E', {
+      ...f, fontSize: '11px', color: '#6be7d0', stroke: '#061015', strokeThickness: 2,
+    }).setOrigin(0.5, 1).setDepth(1002); screenFix.push(this.staminaLabel);
+    this.staminaText = this.add.text(barX, barTop - 24, '', {
+      ...f, fontSize: '10px', color: '#f06f68', align: 'center', stroke: '#061015', strokeThickness: 2,
+    }).setOrigin(0.5, 1).setDepth(1002).setVisible(false); screenFix.push(this.staminaText);
     // Top-right colony clock plate (SF76, from SF92 ui.clock_plate): date, time,
     // credits. Sits below the HTML mute/touch buttons (y >= 66, like colonyMark).
     this.clockPanel = this.add.container(width - 108, 102).setDepth(1000).setScrollFactor(0);
@@ -1188,8 +1215,14 @@ class PlanetScene extends Phaser.Scene {
       const count = this.add.text(sx + 16, 14, '', {
         ...f, fontSize: '11px', color: '#f8d797', stroke: '#061015', strokeThickness: 2,
       }).setOrigin(1, 1).setScrollFactor(0).setDepth(1002);
-      this.hotbar.add([frame, icon, count]);
-      this._hotbarSlots.push({ frame, icon, count });
+      // SF103 — watering-can tank level: a thin teal bar along the bottom of the
+      // can's slot (only slot 1 in the fixed-tool block). Amber under 25%.
+      const tankTrack = this.add.rectangle(sx, 19, 40, 3, 0x0d2126, 0.95)
+        .setOrigin(0.5, 0.5).setScrollFactor(0).setDepth(1002).setVisible(false);
+      const tankFill = this.add.rectangle(sx - 20, 19, 40, 3, 0x6be7d0, 1)
+        .setOrigin(0, 0.5).setScrollFactor(0).setDepth(1003).setVisible(false);
+      this.hotbar.add([frame, icon, count, tankTrack, tankFill]);
+      this._hotbarSlots.push({ frame, icon, count, tankTrack, tankFill });
     }
     this._invSig = '';
     this._refreshHotbar();
@@ -1232,6 +1265,23 @@ class PlanetScene extends Phaser.Scene {
       const iconId = slot.kind === 'tool' ? (slot.id || 'unknown') : slot.id;
       s.icon.setTexture(tex(`item.${iconId}`)).setVisible(true);
       s.count.setText(slot.kind === 'item' ? String(slot.count || 0) : '');
+      // SF103 — the can carries a thin teal tank bar along the bottom of its slot:
+      // the fill shrinks as water is spent, amber when it runs low (< 25% of the
+      // capacity of the can the player owns). Every other slot hides the bar.
+      if (s.tankFill) {
+        if (slot.kind === 'tool' && slot.id === 'watering') {
+          const tankMax = this._tankMaxFor();
+          const tankLevel = Math.max(0, Math.min(tankMax, this.waterLevel ?? tankMax));
+          const tankRatio = tankMax > 0 ? tankLevel / tankMax : 0;
+          s.tankTrack.setVisible(true);
+          s.tankFill.setVisible(true);
+          s.tankFill.width = 40 * tankRatio;
+          s.tankFill.setFillStyle(tankRatio < 0.25 ? 0xf3bd67 : 0x6be7d0);
+        } else {
+          s.tankTrack.setVisible(false);
+          s.tankFill.setVisible(false);
+        }
+      }
     }
   }
   // select a slot and fire its action (equip / seeds / hold)
@@ -3936,6 +3986,27 @@ rations, and your name on the manifest.
       this.energyFill.width = 170 * energyRatio;
       this.energyFill.setFillStyle(energyRatio < 0.25 ? 0xf06f68 : energyRatio < 0.55 ? 0xf3bd67 : 0x6be7d0);
     }
+    // SF103 — the vertical stamina bar is the one stamina readout now. The fill
+    // grows from the bottom of the 110px track: height = ratio * 110 (width
+    // scaled in the same ratio so a Phaser rectangle stays square-cornered),
+    // teal when healthy, amber under 55%, red under 25%. The numeric readout
+    // ('84/100') only appears while the bar is red, so the HUD stays quiet.
+    if (this.staminaFill && this.staminaTrack) {
+      const ratio = Math.max(0, Math.min(1, this.energy / (this.staminaMax || 100)));
+      const fullH = this.staminaTrack.height || 110;
+      const fullW = this.staminaTrack.width || 14;
+      this.staminaFill.height = fullH * ratio;
+      this.staminaFill.width = fullW;
+      // Track top minus the fill height keeps the fill anchored at the bottom.
+      this.staminaFill.y = this.staminaTrack.y + fullH / 2 - fullH * ratio;
+      this.staminaFill.setFillStyle(ratio < 0.25 ? 0xf06f68 : ratio < 0.55 ? 0xf3bd67 : 0x6be7d0);
+      this.staminaFill.setVisible(this.energy > 0 || ratio > 0);
+      if (this.staminaText) {
+        const low = ratio < 0.25;
+        this.staminaText.setVisible(low);
+        if (low) this.staminaText.setText(`${Math.round(this.energy)}/${Math.round(this.staminaMax || 100)}`);
+      }
+    }
     // Clock plate refresh: date, time (amber when late), credits.
     const timeUnits = (net && net.connected && net.room && net.room.state && typeof net.room.state.time === 'number')
       ? net.room.state.time
@@ -5197,6 +5268,10 @@ rations, and your name on the manifest.
     this.chestPanel.setVisible(false);
     if (this.recipePanel) this.recipePanel.setVisible(false);
     if (this.clockPanel) this.clockPanel.setVisible(false);
+    // SF103 — a panel close also re-hides the retired telemetry strip (the
+    // objects stay referenced so any other code path stays honest).
+    [this.hudBar, this.hudAccent, this.hudText, this.energyTrack, this.energyFill, this.hudDay]
+      .forEach(o => o && o.setVisible(false));
     if (this.questPanel) this.questPanel.setVisible(false);
     if (this.backpackPanel) this.backpackPanel.setVisible(false);
     if (this.smithyPanel) this.smithyPanel.setVisible(false);

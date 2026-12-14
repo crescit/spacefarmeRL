@@ -22,6 +22,11 @@ check('clock panel container gets setScrollFactor(0)',
   src.includes('this.clockPanel') && src.includes('setScrollFactor(0)'));
 check('clockPanel registered in closeAllPanels',
   src.includes('if (this.clockPanel) this.clockPanel.setVisible(false)'));
+// SF103 — the old telemetry strip is retired; the clock plate is the one
+// date/time readout, so the strip objects must be hidden at build time.
+const hudBody = src.slice(src.indexOf('buildHUD(width, height) {'), src.indexOf('buildDialogue(width, height) {'));
+check('retired telemetry strip hidden in buildHUD',
+  /hudBar[\s\S]*?hudDay[\s\S]*?\.forEach\(o => o && o\.setVisible\(false\)\)/.test(hudBody));
 check('credits removed from long hudText line',
   !src.includes('crPart') && !src.includes('${crPart}'));
 check('time text turns amber when late', src.includes("'#f3bd67'"));

@@ -35,6 +35,8 @@ const offline = [
   'tests/verify_spectator.mjs',
   'tests/verify_ship.mjs',
   'tests/verify_hotbar_wired.mjs',
+  'tests/verify_hud_clock.mjs',
+  'tests/verify_hud_clean.mjs',
   'tests/verify_weather_wired.mjs',
   'tests/verify_art_crops.mjs',
   'tests/verify_art_icons.mjs',
