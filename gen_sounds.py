@@ -31,6 +31,16 @@ sounds = {
     'door.wav':      [(250, 0.16)],                                   # airlock puff
     'refill.wav':    [(300, 0.08), (350, 0.08), (300, 0.1)],          # glug
     'tired.wav':     [(180, 0.2), (160, 0.15)],                       # low yawn
+    # SF102 — sound pass: footsteps, tool hits, pour, UI clicks. Stdlib
+    # synthesis only (no new deps), each well under 120 KB.
+    'step_deck.wav':  [(420, 0.06), (300, 0.05)],                     # hollow deck tread
+    'step_grass.wav': [(260, 0.05), (200, 0.06)],                     # soft grass tread
+    'water_pour.wav': [(360, 0.09), (300, 0.08), (260, 0.09)],        # glug
+    'hoe_hit.wav':    [(700, 0.05), (210, 0.09)],                     # blade strike
+    'pick_hit.wav':   [(980, 0.05), (320, 0.09)],                     # pick strike
+    'ui_tick.wav':    [(1500, 0.04)],                                 # hotbar slot tick
+    'ui_open.wav':    [(520, 0.07), (780, 0.09)],                     # panel opens
+    'ui_close.wav':   [(780, 0.06), (440, 0.08)],                     # panel closes
 }
 
 os.makedirs('sounds', exist_ok=True)

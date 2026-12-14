@@ -395,6 +395,7 @@ class PlanetScene extends Phaser.Scene {
     this.tiles = [];
     this.farmTiles = [];
     this.waterTiles = [];
+    this.ground = ground;   // SF102 — keep the variant grid for footstep surface
     for (let y = 0; y < MAP_H; y++) {
       for (let x = 0; x < MAP_W; x++) {
         const g = ground[y][x];
@@ -1195,8 +1196,14 @@ class PlanetScene extends Phaser.Scene {
     // mouse wheel scrolls the hotbar selection
     this.input.on('wheel', (pointer, objs, dx, dy) => {
       if (this._panelsOpen()) return;
+      const prev = this._hotbarIndex;
       this._hotbarIndex = scroll(this._hotbarIndex, dy > 0 ? 1 : -1);
       this._refreshHotbar();
+      // SF102 — soft tick when the wheel actually moves the selection
+      if (this._hotbarIndex !== prev && this.audio) {
+        this.audio.sfx('ui_tick', { volume: 0.25 });
+        this._hotbarPrev = this._hotbarIndex;
+      }
     });
     screenFix.forEach(o => o.setScrollFactor(0));
   }
@@ -1232,6 +1239,11 @@ class PlanetScene extends Phaser.Scene {
     this._hotbarIndex = i;
     this._refreshHotbar();
     if (this._panelsOpen()) return; // panels keep their own handling
+    // SF102 — soft tick when the hotbar slot actually changes (not on re-tap)
+    if (this._hotbarPrev !== i && this.audio) {
+      this.audio.sfx('ui_tick', { volume: 0.25 });
+      this._hotbarPrev = i;
+    }
     const slot = this._hotbarData[i];
     const action = slotAction(slot);
     if (!action) return;
@@ -2441,6 +2453,7 @@ rations, and your name on the manifest.
     if (this.casting2) return;                    // one swing at a time (keep picking)
     this.casting2 = true;
     if (this.audio) this.audio.sfx('mine_hit', { volume: 0.45 });   // SF25 pick clack
+    if (this.audio) this.audio.sfx('pick_hit', { volume: 0.3 });    // SF102 pick strike
     if (window.SpaceFarmer?.music) window.SpaceFarmer.music.setActivity('mining');
     const rx = this.mineX * T, ry = this.mineY * T;
     // a quick pickaxe swing flash on the rock
@@ -3429,6 +3442,19 @@ rations, and your name on the manifest.
     // player texture — 32×32 walk cycle when moving, idle frame when stopped
     const moving = !!dx || !!dy;
     const fKey = moving ? Math.floor(time / 110) % 3 : 0;
+    // SF102 — footsteps: one step every OTHER walk-frame change (half rate), soft
+    // volume, and never while a panel/dialogue is open. Deck tread on plaza/path
+    // ground, grass tread everywhere else.
+    if (moving && (fKey % 2) === 0 && fKey !== this._lastStepFrame
+        && !this._panelsOpen() && this.audio) {
+      this._lastStepFrame = fKey;
+      const under = this.ground[groundY] && this.ground[groundY][groundX];
+      // SF102 — deck tread on plaza/path ground, grass tread everywhere else
+      const stepKey = (under === 'plaza' || under === 'path') ? 'step_deck' : 'step_grass';
+      this.audio.sfx(stepKey, { volume: 0.18 });
+    } else if (!moving) {
+      this._lastStepFrame = -1;   // re-arm so the next walk starts with a step
+    }
     if (!(this._swingUntil && this.time.now < this._swingUntil)) {   // SF93: don't stomp a swing in progress
       this.playerSpr.setTexture(`player.${this.playerDir}_${fKey}`);
       this._updateToolSprite();
@@ -4505,6 +4531,7 @@ rations, and your name on the manifest.
         puff(this, s.x * T + T / 2, s.y * T + T / 2, { color: 0xb89a7a, n: 6 });   // SF101 dust puff
         squash(this, this.playerSpr);                 // SF101 the till thud lands in the body
         if (this.audio) this.audio.sfx('till', { volume: 0.45 });   // SF25 soft till thunk
+        this.audio.sfx('hoe_hit', { volume: 0.3 });                 // SF102 hoe blade strike
         this.showToast('Tilled the cosmic soil');
         break;
       case 'tilled':
@@ -4537,7 +4564,7 @@ rations, and your name on the manifest.
           this._tileFX(s.x, s.y, 'water');            // a dew-ring on the shoot
           this._waterGlint(s.x, s.y);                 // SF30 dew motes rise + fade
           puff(this, s.x * T + T / 2, s.y * T + T / 2, { color: 0x6be7d0, n: 4 });   // SF101 teal spray
-          if (this.audio) this.audio.sfx('glow');
+          if (this.audio) { this.audio.sfx('glow'); this.audio.sfx('water_pour', { volume: 0.28 }); }   // SF102 dew pour
           this.showToast('Watered with stardust dew');
           // SF65: the tank drains with each water action — the first time it
           // drops below WATER_USE_COST, tell the player where the tap is.
@@ -5156,6 +5183,7 @@ rations, and your name on the manifest.
 
   // ── panels ──
   closeAllPanels() {
+    const wasOpen = this._panelsOpen();   // SF102 — only click when something closes
     if (this.dialog) { this.dialog.hide(); this._clearPortraitMood(); }
     if (this.paintedBust) { this.paintedBust.setVisible(false); this.paintedBustFrame.setVisible(false); }
     this._diaFace = 0;   // [SF46] reaction face ends with the line   // hides + resets dialogue box/scroll/collapse
@@ -5193,6 +5221,8 @@ rations, and your name on the manifest.
     this.contactPhase = ""; this.contactQueue = null; this.contactIdx = 0;
     this.selectedAlien = null;
     this.selectedNPC = null;
+    // SF102 — a soft close tick only when a panel was actually open
+    if (wasOpen && this.audio) this.audio.sfx('ui_close', { volume: 0.35 });
     // resume any NPC brain paused for dialogue so errands continue
     for (const b of Object.values(this.npcBrains || {})) b.talking = false;
     // SF51 'Companion Corridor': closing the screen tears down the SSE stream —
@@ -5418,6 +5448,7 @@ rations, and your name on the manifest.
   openShop() {
     this.showingShop = true;
     this.shopPanel.setVisible(true);
+    if (this.audio) this.audio.sfx('ui_open', { volume: 0.35 });   // SF102 panel opens
     const inv = this.inventory || {};
     this.shopContent.setPosition(0, -100);
     this.shopContent.setText(
@@ -5528,6 +5559,7 @@ rations, and your name on the manifest.
     // the hub's own open/close is authoritative — mirror it AFTER the toggle
     // so openPanel's internal closeAllPanels() can't desync this flag.
     this.showingHub = this.hub ? this.hub.open : !this.showingHub;
+    if (this.audio) this.audio.sfx(this.showingHub ? 'ui_open' : 'ui_close', { volume: 0.35 });   // SF102 hub opens/closes
   }
 
   // ── Backpack: the colony's TRUE inventory (Slice 3 — equip tools, view
@@ -5570,7 +5602,7 @@ rations, and your name on the manifest.
         if (slot) this._showBackpackTooltip(slot);
       });
     }
-    if (this.audio) this.audio.sfx('menu', { volume: 0.3 });
+    if (this.audio) this.audio.sfx('ui_open', { volume: 0.35 });   // SF102 panel opens
   }
 
   // ── Equip a tool ('' = hands). Server-authoritative: we ask, the server
@@ -5756,7 +5788,7 @@ rations, and your name on the manifest.
     this.showingSmithy = true;
     this.smithyPanel.setVisible(true);
     this._renderSmithy();
-    if (this.audio) this.audio.sfx('menu', { volume: 0.3 });
+    if (this.audio) this.audio.sfx('ui_open', { volume: 0.35 });   // SF102 panel opens
   }
 
   // ── Rebuild the smithy's rows: each owned tool, current tier → next tier,

@@ -58,6 +58,7 @@ const offline = [
   'tests/verify_birthday_ui.mjs',
   'tests/verify_juice.mjs',
   'tests/verify_juice_wired.mjs',
+  'tests/verify_sound_pass.mjs',
 ];
 const live = [
   'tests/verify_cooking_wire.mjs',

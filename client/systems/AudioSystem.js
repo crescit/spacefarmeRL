@@ -48,6 +48,15 @@ class AudioSystem {
     scene.load.audio('door', '/sounds/door.wav');
     scene.load.audio('refill', '/sounds/refill.wav');
     scene.load.audio('tired', '/sounds/tired.wav');
+    // SF102 — sound pass: footsteps, tool hits, pour, UI clicks
+    scene.load.audio('step_deck', '/sounds/step_deck.wav');
+    scene.load.audio('step_grass', '/sounds/step_grass.wav');
+    scene.load.audio('water_pour', '/sounds/water_pour.wav');
+    scene.load.audio('hoe_hit', '/sounds/hoe_hit.wav');
+    scene.load.audio('pick_hit', '/sounds/pick_hit.wav');
+    scene.load.audio('ui_tick', '/sounds/ui_tick.wav');
+    scene.load.audio('ui_open', '/sounds/ui_open.wav');
+    scene.load.audio('ui_close', '/sounds/ui_close.wav');
   }
 
   constructor(scene) {
