@@ -34,6 +34,21 @@ if (_weatherGlobal) {
   weatherMod = createRequire(import.meta.url)('../../shared/weather.js');
 }
 const { weatherFor, forecast, forecastLine } = weatherMod;
+// SF97 — forage on screen: the shared forage service provides forageKey, the
+// stable id ('forage-<day>-<x>-<y>') the room's state.forage map is keyed by.
+// Dual-load, browser-safe: index.html does not load shared/forage.js as a
+// plain script, so there is no window.SpaceFarmerForage global to read —
+// instead the UMD file itself is imported directly. It sits behind this
+// server path in the browser, so the URL import resolves to the same file
+// over HTTP; in Node ESM it resolves the CommonJS source (default import
+// shape). Rendering never depends on it: the sprite keys ARE forageKeys,
+// parsed locally, so a failed load only costs the prompt's item label.
+let forageMod = null;
+try {
+  const m = await import('../../shared/forage.js');
+  forageMod = m.forageKey ? m : (m.default || null);
+} catch (_) { forageMod = null; }
+const forageKey = forageMod && forageMod.forageKey ? forageMod.forageKey : null;
 import { buildHotbar, slotForKey, scroll, slotAction } from '../systems/Hotbar.js';
 import { itemInfo } from '../systems/ItemCatalog.js';
 import {
@@ -3869,6 +3884,10 @@ rations, and your name on the manifest.
               this._updateFishHint?.();
             }
           }
+          // SF97 — forage pickups are drawn from the server's authoritative
+          // state.forage map (forageKey → item id). The browser is a camera:
+          // spots appear, bob, and vanish with the room, never from local guesses.
+          this._syncForageSprites(net.room.state.forage);
         }
       }
     }
@@ -3939,6 +3958,50 @@ rations, and your name on the manifest.
     if (invSig !== this._invSig) {
       this._invSig = invSig;
       this._refreshHotbar();
+    }
+  }
+
+  // ── SF97 — forage pickups drawn on the map ──
+  // One sprite per live forage spot, keyed by the room's forageKey
+  // ('forage-<day>-<x>-<y>'). New keys draw an item icon at the spot (scaled
+  // 0.75, depth by tile row so a spot behind a crop never pops in front, slow
+  // 1px bob tween); keys that left the authoritative map are destroyed. The
+  // browser is a camera: nothing here guesses spawns, it mirrors state.forage.
+  _syncForageSprites(stateForage) {
+    if (!this.forageSprites) this.forageSprites = new Map();
+    if (!this.forageItems) this.forageItems = {};    // forageKey → item id (prompt label)
+    const seen = new Set();
+    for (const [key, item] of schemaEntries(stateForage)) {
+      seen.add(key);
+      this.forageItems[key] = item;
+      if (this.forageSprites.has(key)) continue;
+      const m = /forage-(\d+)-(\d+)-(\d+)$/.exec(key || '');
+      if (!m) continue;                        // unknown key shape — skip, never guess
+      const x = Number(m[2]), y = Number(m[3]);
+      const px = x * T + T / 2, py = y * T + T / 2;
+      let iconKey;
+      try {
+        iconKey = tex('item.' + item);
+      } catch (_) {
+        iconKey = tex('item.unknown');         // unlisted find — the plain crate icon
+      }
+      const spr = this.add.image(px, py - 8, iconKey).setScale(0.75).setDepth(Math.floor(y) + 0.5);
+      this.world.add(spr);
+      if (!reducedMotion()) {
+        spr._bobTween = this.tweens.add({
+          targets: spr, y: py - 9, duration: 900, yoyo: true, repeat: -1, ease: 'Sine.easeInOut',
+        });
+      }
+      this.forageSprites.set(key, spr);
+    }
+    // spots the room no longer reports — destroy the sprite, kill its tween
+    for (const [key, spr] of this.forageSprites) {
+      if (!seen.has(key)) {
+        if (spr && spr._bobTween) spr._bobTween.stop();
+        if (spr && spr.active) spr.destroy();
+        this.forageSprites.delete(key);
+        delete this.forageItems[key];
+      }
     }
   }
 
@@ -4324,6 +4387,31 @@ rations, and your name on the manifest.
         x: shipDecor.d.x * T + T / 2, y: shipDecor.d.y * T - 28,
         run: () => this.openShipPanel(),
       };
+    }
+    // SF97 — forage pickups: a today-spawned spot within 1 tile wins BEFORE
+    // the farm-tile lookup (spots live outside the farm/town bands, but the
+    // check order keeps a nearby crop from stealing the prompt). Offline there
+    // is no room and no forage — the branch does nothing.
+    const netF = window.SpaceFarmer.net;
+    if (netF && netF.connected) {
+      let forageHit = null;
+      for (const [key, spr] of (this.forageSprites || new Map())) {
+        if (!spr || !spr.active) continue;
+        const fx = Math.round((spr.x - T / 2) / T), fy = Math.round((spr.y + 8 - T / 2) / T);
+        const d = Math.max(Math.abs(fx - ptx), Math.abs(fy - pty));
+        if (d <= 1 && (!forageHit || d < forageHit.d)) forageHit = { d, key, x: fx, y: fy, spr };
+      }
+      if (forageHit) {
+        const info = itemInfo(this.forageItems ? this.forageItems[forageHit.key] : null) || { label: 'find' };
+        return {
+          kind: 'forage', label: `Pick up ${info.label}`,
+          x: forageHit.x * T + T / 2, y: forageHit.y * T - 18,
+          run: () => {
+            const n2 = window.SpaceFarmer.net;
+            if (n2 && n2.connected) n2.send('forage', { x: forageHit.x, y: forageHit.y });
+          },
+        };
+      }
     }
     // building doors — first within 2 tiles
     for (const b of BUILDINGS) {
