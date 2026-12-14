@@ -539,7 +539,7 @@ for (const [name, spot] of [['mine', MINE_SPOT], ['deep drop', DEEP_DROP_SPOT]])
   const markup = (html.match(/<div id="controls-info"[^>]*>/) || [''])[0];
   check('SF03 #controls-info is empty in markup (single source)', markup.trim().endsWith('</>') || /\/>/.test(markup) || /"hidden"/.test(markup));
   const TC = await import('../client/systems/TouchControls.js');
-  const hint = 'WASD/Arrows: Move · SPACE/E: Interact · M: Colony Hub · I: Shop · U: Upgrades · ESC: Close';
+  const hint = 'WASD Move · SPACE Use · 1-0 Hotbar · I Pack · M Menu · U Upgrades · ESC Close';
   check('SF03 CONTROLS_HINT_TEXT exported with U: Upgrades',
     TC.CONTROLS_HINT_TEXT === hint, TC.CONTROLS_HINT_TEXT);
   const hintSources = [read('client/systems/TouchControls.js'), html, read('client/scenes/IntroScene.js')];

@@ -9,11 +9,31 @@
 // A single shared instance routes to whichever scene is currently active,
 // so it persists cleanly across the intro → ship → planet flow.
 
-// SF03: single source of truth for the keyboard-hint strip below the canvas.
-// index.html renders an EMPTY #controls-info div (normal flow, never fixed
-// over the canvas); TouchControls fills it with this one constant everywhere.
+// SF03/SF104: single source of truth for the keyboard-hint strip below the
+// canvas. index.html renders an EMPTY #controls-info div (normal flow, never
+// fixed over the canvas); TouchControls fills it with `hintFor(context)`.
+// The base line is always the same; each context appends one shorter clause so
+// the strip never reads as a wall of keys. `I` opens the inventory PACK (the
+// backpack grid), not the shop — the shop lives in the Colony Hub / M.
 export const CONTROLS_HINT_TEXT =
-  'WASD/Arrows: Move · SPACE/E: Interact · M: Colony Hub · I: Shop · U: Upgrades · ESC: Close';
+  'WASD Move · SPACE Use · 1-0 Hotbar · I Pack · M Menu · U Upgrades · ESC Close';
+
+/** Context-specific hint lines. Same spine, one extra clause per screen. */
+export function hintFor(context) {
+  switch (context) {
+    case 'farm':
+      // On the farm the mouse wheel / [ ] swaps the held tool, so say it.
+      return CONTROLS_HINT_TEXT + ' · Wheel Switch tool';
+    case 'panel':
+      // A backpack/shop/hub panel is open: picking a slot is the main act.
+      return '1-4 Pick · ESC Close';
+    case 'dialogue':
+      // Talking to an NPC: only advancing and leaving matter here.
+      return 'SPACE Next · ESC Close';
+    default:
+      return CONTROLS_HINT_TEXT;
+  }
+}
 
 let activeScene = null;      // the scene whose handlers the buttons drive
 let wired = false;           // have the DOM listeners been attached once?
