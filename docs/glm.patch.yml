@@ -1,0 +1,23 @@
+# Applied only by this repository's scripts/inkling-dsh.sh; the shared DSH profile is unchanged.
+- id: agent-default-model
+  config:
+    provider: ml-infra
+    model: glm-5.3-flash
+- id: llm-pi-ai
+  name: '@deepseek-ai/dsh-llm-pi-ai'
+  config:
+    providers:
+      ml-infra:
+        displayName: glm-5.3-flash (Spark)
+        apiKeyEnv: ML_INFRA_LOCAL_API_KEY
+        api: openai-completions
+        baseURL: http://spark-e4bb.tail8fb967.ts.net:8000/v1
+        defaultContextWindow: 163840
+        defaultMaxTokens: 16384
+        streamIdleTimeoutMs: 600000
+        models:
+          - id: glm-5.3-flash
+            name: glm-5.3-flash (Spark)
+            contextWindow: 163840
+            maxTokens: 16384
+            input: [text, image]

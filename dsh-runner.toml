@@ -15,7 +15,7 @@ worker_rules = [
 
 [dsh]
 home = "~/.dsh-ml-infra"
-bin = "./scripts/inkling-dsh.sh"
+bin = "./scripts/glm-dsh.sh"
 
 [limits]
 run_timeout_min = 30
