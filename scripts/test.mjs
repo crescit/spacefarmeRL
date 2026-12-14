@@ -62,6 +62,7 @@ const offline = [
   'tests/verify_juice_wired.mjs',
   'tests/verify_sound_pass.mjs',
   'tests/verify_hint_bar.mjs',
+  'tests/verify_labels.mjs',
 ];
 const live = [
   'tests/verify_cooking_wire.mjs',

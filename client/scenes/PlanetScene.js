@@ -538,6 +538,14 @@ class PlanetScene extends Phaser.Scene {
       return this.add.text(d.x0 * T + 10, sby0 * T + 8, d.label, deckLabelStyle).setDepth(0.2);
     }, this);
     this.world.add(this.fieldDeckLabels);
+    // SF105 — the AGRI-DECK plot tags join the proximity fade (they stay on the
+    // sprite, only alpha sweeps over distance; the label text itself never
+    // moves). The registry itself is declared here, ahead of the NPC/envoy
+    // loops below, so the deck tags are its first entries.
+    this._proximityLabels = [];       // SF105 — registry, filled below + in the NPC/envoy loops
+    for (const dl of this.fieldDeckLabels) {
+      this._proximityLabels.push({ obj: dl, x: dl.x + 60, y: dl.y + 30, kind: 'deck' });
+    }
     // ── fence line ──
     this.fenceBeams = [];
     const spans = fenceSpans();
@@ -664,6 +672,14 @@ class PlanetScene extends Phaser.Scene {
     // ── NPCs (with errand AI brains) ──
     this.npcSprites = [];
     this.npcBrains = {};
+    // SF105 — world labels fade in on approach: every NPC / envoy label is
+    // registered with its anchor point, so update() can sweep alpha over
+    // distance instead of the map reading like a debug sheet from orbit.
+    // (The registry array itself is declared up with the AGRI-DECK tags;
+    // here we only set the sweep tuning.)
+    this._labelFrameCount = 0;      // every-6th-frame throttle
+    this._labelProximityRadius = 4 * T;   // fade-in window: 4 tiles around the player
+    this._labelAlphaStep = 0.25;    // one alpha step per throttled sweep (~0.4s round trip)
     for (const npc of NPCS) {
       const tx = npc.x * T + T / 2, ty = npc.y * T + T / 2;
       const shadow = this.add.image(tx, ty + 34, 'fx.shadow').setScale(1.4).setDepth(npc.y + 0.4).setAlpha(0.85);
@@ -680,6 +696,8 @@ class PlanetScene extends Phaser.Scene {
       spr._label = label;
       spr._shadow = shadow;
       this.npcSprites.push(spr);
+      // SF105 — NPC names ride the proximity fade (kind 'npc' = amber "!" never applies).
+      this._proximityLabels.push({ obj: label, x: tx, y: ty, kind: 'npc' });
       const rim = this.add.image(tx, ty + 12, 'fx.lamp_glow')
         .setBlendMode(Phaser.BlendModes.ADD).setDepth(npc.y + 0.4).setScale(0.85).setAlpha(0.14).setVisible(false);
       this.world.add(rim);
@@ -714,6 +732,16 @@ class PlanetScene extends Phaser.Scene {
       const spr = this.add.image(ax, ay, `alien.${alien.id}`).setScale(0.9).setDepth(alien.y + 0.6);
       const label = this.add.text(ax, ay - 48, alien.name, { fontFamily: "system-ui, sans-serif", fontSize: "11px", color: "#dffcff", stroke: "#000", strokeThickness: 3 }).setOrigin(0.5).setDepth(alien.y + 0.8);
       const marker = this.add.text(ax, ay + 42, "FIRST CONTACT", { fontFamily: "system-ui, sans-serif", fontSize: "11px", color: "#f3d99b", stroke: "#000", strokeThickness: 3 }).setOrigin(0.5).setDepth(alien.y + 0.8);
+      // SF105 — the envoy name rides the proximity fade, and the FIRST CONTACT
+      // marker collapses to a small amber "!" while you are far away so the
+      // encounters stay findable without printing a billboard across the map.
+      // setText swaps back to the full marker once you walk up (doctrines still
+      // override the text through _applyContactAftermath's setColor/setText path).
+      const markerText = "FIRST CONTACT";
+      marker._sfFullText = markerText;
+      marker._sfFullColor = "#f3d99b";
+      this._proximityLabels.push({ obj: label, x: ax, y: ay, kind: 'alien' });
+      this._proximityLabels.push({ obj: marker, x: ax, y: ay, kind: 'firstContact' });
       this.world.add([aura, spr, label, marker]);
       spr.alienId = alien.id; spr._aura = aura; spr._marker = marker; spr._label = label;
       spr._baseY = ay;
@@ -1044,6 +1072,22 @@ class PlanetScene extends Phaser.Scene {
     // SF37 — the initial load is assembled: from here on, any envoy that lands
     // LIVE (created after create()) plays the arrival flash.
     this._createDone = true;
+
+    // SF105 — seed the proximity sweep from the player's boot position, then
+    // run one deterministic first pass so labels that start far from spawn open
+    // faded-out (envoy markers collapsed to their amber "!") and near ones open
+    // legible. Reduced motion gets the same on/off gate — only the in-between
+    // alpha stepping in update() is skipped, never the visibility rule itself.
+    const _bootPx = this.playerSpr ? this.playerSpr.x : PLAYER_START.x * T + T / 2;
+    const _bootPy = this.playerSpr ? this.playerSpr.y : PLAYER_START.y * T + T / 2;
+    for (const pl of (this._proximityLabels || [])) {
+      const lx = pl.kind === 'deck' ? pl.x : (pl.obj && pl.obj.x != null ? pl.obj.x : pl.x);
+      const ly = pl.kind === 'deck' ? pl.y : (pl.obj && pl.obj.y != null ? pl.obj.y : pl.y);
+      const near = Math.hypot(lx - _bootPx, ly - _bootPy) <= this._labelProximityRadius;
+      pl.obj.setAlpha(near ? 1 : 0);
+      if (pl.kind === 'firstContact' && !near && pl.obj._sfFullText) pl.obj.setText('!').setColor('#f3d99b');
+    }
+    this._labelFrameCount = 0;   // the first update() sweep starts a fresh cadence
   }
 
   // [SF29] Seasonal ground grading — makes the four seasons visibly differ.
@@ -3253,6 +3297,36 @@ rations, and your name on the manifest.
     for (const b of Object.values(this.npcBrains)) {
       this.tickNpc(b, dt, time);
     }
+    // ── SF105: world labels fade in on approach ──
+    // One alpha step per swept frame (0.25), every 6th frame only, driven off
+    // a counter so it ticks the same cadence whether or not a panel is open.
+    // Distance rule: full alpha within 4 tiles of the player, fading toward 0
+    // beyond it. Reduced motion snaps to the target instead of stepping so the
+    // fade stays a non-animated on/off gate (the visibility rule still runs).
+    if (this._proximityLabels && this.playerSpr && (this._labelFrameCount = (this._labelFrameCount || 0) + 1) % 6 === 0) {
+      const px = this.playerSpr.x, py = this.playerSpr.y;
+      const snap = reducedMotion();
+      for (const pl of this._proximityLabels) {
+        const obj = pl.obj;
+        if (!obj || !obj.scene) continue;   // destroyed (screen teardown) — skip
+        // Anchor: deck tags are static; NPC labels ride their sprite.
+        const lx = pl.kind === 'deck' ? pl.x : obj.x;
+        const ly = pl.kind === 'deck' ? pl.y : obj.y;
+        const dist = Math.hypot(lx - px, ly - py);
+        const target = dist <= this._labelProximityRadius ? 1 : 0;
+        // FIRST CONTACT markers collapse to a small amber "!" while far away so
+        // the envoys stay findable; walking up restores the full marker text.
+        if (pl.kind === 'firstContact') {
+          const wantBang = dist > this._labelProximityRadius;
+          if (wantBang && obj.text !== '!') obj.setText('!').setColor('#f3d99b');
+          else if (!wantBang && obj._sfFullText && obj.text !== obj._sfFullText && obj._sfFullText !== '!') obj.setText(obj._sfFullText).setColor(obj._sfFullColor || '#f3d99b');
+        }
+        const cur = obj.alpha != null ? obj.alpha : 1;
+        if (cur === target) continue;
+        const next = snap ? target : (cur < target ? Math.min(1, cur + this._labelAlphaStep) : Math.max(0, cur - this._labelAlphaStep));
+        obj.setAlpha(next);
+      }
+    }
     // ── Alien idle animation — bioluminescent envoys breathe and their aura
     // SF22 — quest objective marker: chevron over the live target + edge arrow.
     this._updateQuestMarkers(time);
@@ -3384,6 +3458,10 @@ rations, and your name on the manifest.
       // non-dialogue panels close on space/esc
       if (this.lKey && Phaser.Input.Keyboard.JustDown(this.lKey)) this._toggleCodex();
       if (this.showingQuests && this.qKey && Phaser.Input.Keyboard.JustDown(this.qKey)) this.toggleQuestLog();
+      // ── SF105: labels fade on approach — keep ticking with a panel open.
+      //    updateHUD runs every frame in this branch too, so the throttle is
+      //    driven by its own counter, not by the branch it sits in. ──
+      this.updateHUD();
       // ── Backpack: keys 1-5 equip Hands/Hoe/Can/Pickaxe/Rod; tap rows work on
       //    touch (each row is an interactive rect), and SPACE/ESC/B close. ──
       if (this.showingBackpack) {
