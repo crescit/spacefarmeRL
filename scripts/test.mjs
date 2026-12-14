@@ -63,6 +63,7 @@ const offline = [
   'tests/verify_sound_pass.mjs',
   'tests/verify_hint_bar.mjs',
   'tests/verify_labels.mjs',
+  'tests/verify_inventory_drag.mjs',
 ];
 const live = [
   'tests/verify_cooking_wire.mjs',

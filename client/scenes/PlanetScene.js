@@ -244,7 +244,11 @@ const NPCS = Object.values(NPC_DATA).map(n => ({
 }));
 
 import { tex, texAt, resolveKey } from '../systems/AssetTheme.js';
-import { layoutGrid, hitTest, tooltip } from '../systems/InventoryGrid.js';
+import { layoutGrid, moveItem, hitTest, tooltip } from '../systems/InventoryGrid.js';
+
+// SF106 — pack drag: a press becomes a drag after 6 px of movement; anything
+// less is a tap (tooltip only).
+const PACK_DRAG_THRESHOLD = 6;
 
 // ground variant name → texture key (resolved through the active theme)
 // entries accept optional (x,y) so a role can carry per-position variation.
@@ -334,6 +338,10 @@ class PlanetScene extends Phaser.Scene {
     this._invSig = '';          // inventory signature last baked into the bar
     this._hotbarSlots = [];     // per-slot Phaser objects (frame/icon/count)
     this._hotbarData = [];      // slotAction data from buildHotbar
+    // SF106 — the pack arrangement and the hotbar pins persist between visits
+    // (localStorage, both wrapped so a privacy-mode browser keeps working).
+    this._packOrder = this._loadPackOrder();
+    this._hotbarPins = this._loadHotbarPins();
     this._prevQuestId = null;    // last-seen current quest → drives the "quest complete" banner
     this._arcDoneFired = false;  // ending banner fires once
     this.playerDir = 'front';
@@ -1294,7 +1302,7 @@ class PlanetScene extends Phaser.Scene {
   }
   // rebuild the 10 slots from the current inventory signature
   _refreshHotbar() {
-    const slots = buildHotbar(this.inventory || {}, []);
+    const slots = buildHotbar(this.inventory || {}, this._hotbarPins || []);
     this._hotbarData = slots;
     for (let i = 0; i < 10; i++) {
       const s = this._hotbarSlots[i];
@@ -1589,6 +1597,17 @@ class PlanetScene extends Phaser.Scene {
     this._backpackSlotObjects = [];
     this._backpackGridY = 96;
     this._backpackTapWired = false;
+    // SF106 — pack drag state: the held slot, its ghost icon, the floating
+    // tooltip box; all cleared when the panel closes or the drag ends.
+    this._drag = null;
+    this._packFloat = null;
+    if (!this._packDragWired) {
+      this._packDragWired = true;
+      // Scene-level pointermove/pointerup drive the drag: ghost follows after
+      // the 6 px threshold, release reorders the grid or pins to the hotbar.
+      this.input.on('pointermove', (pointer) => this._packDragUpdate(pointer));
+      this.input.on('pointerup', (pointer) => this._packDrop(pointer));
+    }
 
     // ── Smithy (Slice 4) — spend credits to upgrade each tool's tier. Rows are
     //    tap targets (mobile) AND 1-4 keys (desktop); _renderSmithy() fills the
@@ -4926,6 +4945,33 @@ rations, and your name on the manifest.
     } catch { this.contactChoices = {}; }
   }
 
+  // ── SF106 — pack arrangement + hotbar pins persist between visits. Both keys
+  //    are read/written ONLY here, each wrapped so a browser without storage
+  //    still plays (the pack just falls back to the catalog sort). ──
+  _loadPackOrder() {
+    try {
+      const raw = localStorage.getItem('sf.packOrder');
+      const parsed = raw ? JSON.parse(raw) : null;
+      return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+    } catch { return []; }
+  }
+
+  _savePackOrder() {
+    try { localStorage.setItem('sf.packOrder', JSON.stringify(this._packOrder || [])); } catch {}
+  }
+
+  _loadHotbarPins() {
+    try {
+      const raw = localStorage.getItem('sf.hotbarPins');
+      const parsed = raw ? JSON.parse(raw) : null;
+      return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+    } catch { return []; }
+  }
+
+  _saveHotbarPins() {
+    try { localStorage.setItem('sf.hotbarPins', JSON.stringify(this._hotbarPins || [])); } catch {}
+  }
+
   startAlienContact(alien) {
     this.closeAllPanels();
     this.selectedAlien = alien; this.inAlienContact = true;
@@ -5352,6 +5398,10 @@ rations, and your name on the manifest.
       .forEach(o => o && o.setVisible(false));
     if (this.questPanel) this.questPanel.setVisible(false);
     if (this.backpackPanel) this.backpackPanel.setVisible(false);
+    // SF106 — an open pack's drag ends with the panel: drop the ghost, the
+    // held slot and the floating tooltip box so nothing leaks.
+    if (this._drag) { if (this._drag.ghost) this._drag.ghost.destroy(); this._drag = null; }
+    this._hidePackFloatTooltip();
     if (this.smithyPanel) this.smithyPanel.setVisible(false);
     // SF62 — closing anything closes the reckoning screen too (it lives above
     // every panel; SPACE/ESC are its own close path as well).
@@ -5757,7 +5807,6 @@ rations, and your name on the manifest.
     }
     if (this.audio) this.audio.sfx('ui_open', { volume: 0.35 });   // SF102 panel opens
   }
-
   // ── Equip a tool ('' = hands). Server-authoritative: we ask, the server
   //    says yes, then we mirror equipped + tank + HUD. Offline sandbox keeps a
   //    local ledger so the preview still teaches the mechanic. ──
@@ -5820,41 +5869,55 @@ rations, and your name on the manifest.
     });
   }
 
-  // ── Rebuild the backpack's dynamic rows (equip list + cargo). Called on open
-  //    and after every equip/fill so the screen always tells the truth. ──
+  // ── Rebuild the backpack's dynamic rows (one tool strip + cargo). Called on
+  //    open and after every equip/fill so the screen always tells the truth. ──
+  //    SF106: the five equip rows collapsed into ONE compact strip of tool
+  //    icons (the equipped one highlighted), the grid honours the player's
+  //    drag order, and dragging a slot onto another reorders while a drop on
+  //    the pin strip pins it to the hotbar. ──
   _renderBackpack() {
     if (!this.backpackPanel) return;
     for (const d of this._backpackDynamic) d.destroy();
     this._backpackDynamic = [];
     this._backpackSlotObjects = [];
     const equipped = this.equipped || '';
-    const rowH = 54, rowGap = 6, topY = -220;
-    const defs = [
-      { id: '',      label: 'HANDS',       sub: 'harvest ripe crops · talk to townsfolk' },
-      { id: 'hoe',     label: 'HOE',            sub: 'till soil · ' + this._tierName('hoe') },
-      { id: 'watering',label: 'WATERING CAN',    sub: `water crops · ${this._tierName('watering')} · tank 💧 ${this.waterLevel}/${this._tankMaxFor()}` },
-      { id: 'pickaxe', label: 'PICKAXE',         sub: 'mine the asteroid vein · ' + this._tierName('pickaxe') },
-      { id: 'rod',     label: 'FISHING ROD',     sub: 'cast the stardust shore · ' + this._tierName('rod') },
-    ];
     const f = { fontFamily: "system-ui, 'Segoe UI', 'Trebuchet MS', sans-serif", stroke: '#04080c', strokeThickness: 2 };
-    defs.forEach((d, i) => {
+
+    // ── SF106 — one compact tool strip: 5 icon cells on a single row (was 5
+    //    full rows ≈ half the panel). Tap/click still equips; keys 1-5 unchanged. ──
+    const stripY = -246;
+    const stripSlotW = 76;
+    const toolDefs = [
+      { id: '',        icon: 'item.unknown', label: 'HANDS' },
+      { id: 'hoe',     icon: 'item.hoe',     label: 'HOE' },
+      { id: 'watering',icon: 'item.watering',label: 'CAN' },
+      { id: 'pickaxe', icon: 'item.pickaxe', label: 'PICK' },
+      { id: 'rod',     icon: 'item.rod',     label: 'ROD' },
+    ];
+    this._backpackToolStrip = [];
+    toolDefs.forEach((d, i) => {
       const cur = equipped === d.id;
-      const y = topY + i * (rowH + rowGap);
-      const rect = this.add.rectangle(0, y, 440, rowH - 8, cur ? 0x1a3344 : 0x0d1624, 0.96)
+      const x = (i - 2) * stripSlotW;
+      const cell = this.add.rectangle(x, stripY, 68, 46, cur ? 0x1a3344 : 0x0d1624, 0.96)
         .setStrokeStyle(cur ? 2 : 1, cur ? 0x67e1cd : 0x2c3c50)
         .setInteractive({ useHandCursor: true });
-      rect.on('pointerdown', () => this.equipTool(d.id));
-      const name = this.add.text(-206, y - 8, `[${i + 1}] ${d.label}${cur ? '   ◀ IN HAND' : ''}`, {
-        ...f, fontSize: '13px', color: cur ? '#9dffec' : '#e8ecff', fontStyle: 'bold',
-      }).setOrigin(0, 0.5);
-      const hint = this.add.text(-206, y + 12, d.sub, {
-        ...f, fontSize: '12px', color: '#a9d9d0',
-      }).setOrigin(0, 0.5);
-      this.backpackPanel.add([rect, name, hint]);
-      this._backpackDynamic.push(rect, name, hint);
+      cell.on('pointerdown', () => this.equipTool(d.id));
+      const icon = this.add.image(x, stripY, tex(d.icon)).setScale(0.62);
+      const tag = this.add.text(x, stripY + 30, d.label, {
+        ...f, fontSize: '10px', color: cur ? '#9dffec' : '#a9d9d0', fontStyle: 'bold',
+      }).setOrigin(0.5, 0);
+      this.backpackPanel.add([cell, icon, tag]);
+      this._backpackDynamic.push(cell, icon, tag);
+      this._backpackToolStrip.push({ id: d.id, cell, icon, tag });
     });
+    const stripHint = this.add.text(0, stripY + 40, '[1-5] EQUIP · HANDS HARVEST · HOE TILLS · CAN WATERS · PICK MINES · ROD CASTS', {
+      ...f, fontSize: '10px', color: '#a9d9d0',
+    }).setOrigin(0.5, 0);
+    this.backpackPanel.add(stripHint);
+    this._backpackDynamic.push(stripHint);
+
     // category tabs — All / Crops / Fish / Ore / Goods (goods = everything not crop/fish/ore)
-    const tabY = 48;
+    const tabY = -160;
     const activeTab = this._backpackTab || 'all';
     const tabs = [
       { id: 'all',   label: 'All' },
@@ -5877,6 +5940,40 @@ rations, and your name on the manifest.
       this._backpackDynamic.push(rect, label);
     });
 
+    // ── SF106 — hotbar pin strip: the five item slots the pack can pin into
+    //    (hotbar 6-10). A dragged item dropped here joins the pin order. ──
+    const pinY = -100;
+    const hotbar = buildHotbar(this.inventory || {}, this._hotbarPins || []);
+    this._backpackPinSlots = [];
+    for (let i = 5; i < 10; i++) {
+      const slot = hotbar[i];
+      const x = (i - 7) * 58;
+      const cell = this.add.rectangle(x, pinY, 50, 50, 0x0a1220, 0.95)
+        .setStrokeStyle(1, 0x2c3c50);
+      const parts = [cell];
+      const pinnedSlot = slot.kind === 'item' ? slot : null;
+      if (pinnedSlot) {
+        const icon = this.add.image(x, pinY, tex(`item.${pinnedSlot.id}`)).setScale(0.8);
+        const count = this.add.text(x + 20, pinY + 20, String(pinnedSlot.count || 0), {
+          ...f, fontSize: '10px', color: '#f7d698', fontStyle: 'bold',
+        }).setOrigin(1, 1);
+        parts.push(icon, count);
+      }
+      const tag = this.add.text(x, pinY + 32, `${i + 1}`, {
+        ...f, fontSize: '11px', color: '#f7d698',
+      }).setOrigin(0.5, 0);
+      parts.push(tag);
+      this.backpackPanel.add(parts);
+      this._backpackDynamic.push(...parts);
+      // the cell itself is the drop target; its pin id is the slot's item id
+      this._backpackPinSlots.push({ index: i, id: pinnedSlot ? pinnedSlot.id : null, cell });
+    }
+    const pinHint = this.add.text(0, pinY + 54, 'DROP AN ITEM ON A SLOT ABOVE TO PIN IT TO THE HOTBAR (6-10)', {
+      ...f, fontSize: '10px', color: '#f7d698',
+    }).setOrigin(0.5, 0);
+    this.backpackPanel.add(pinHint);
+    this._backpackDynamic.push(pinHint);
+
     // inventory grid — ui.slot frames + tex(icon) + counts, positioned relative to the panel
     const inv = this.inventory || {};
     let gridInv = inv, filter = null;
@@ -5892,7 +5989,8 @@ rations, and your name on the manifest.
     } else if (activeTab !== 'all') {
       filter = activeTab;
     }
-    const layout = layoutGrid(gridInv, { cols: 9, rows: 2, cell: 44, gap: 6, filter });
+    // SF106 — the grid honours the player's drag order (those ids first).
+    const layout = layoutGrid(gridInv, { cols: 9, rows: 2, cell: 44, gap: 6, filter, order: this._packOrder });
     this._backpackLayout = layout;
     const gridY = this._backpackGridY;
     const gridOriginX = -layout.width / 2;
@@ -5901,16 +5999,16 @@ rations, and your name on the manifest.
       const cy = gridY + slot.y + slot.h / 2;
       const frame = this.add.image(cx, cy, tex('ui.slot'));
       frame.setInteractive({ useHandCursor: true });
-      frame.on('pointermove', () => this._showBackpackTooltip(slot));
-      frame.on('pointerdown', () => this._showBackpackTooltip(slot));
+      frame.on('pointermove', (p) => this._packHover(slot, p));
+      frame.on('pointerdown', (p) => this._packPress(slot, p));
       this._backpackSlotObjects.push(frame);
       this.backpackPanel.add(frame);
       this._backpackDynamic.push(frame);
       if (slot.id) {
         const icon = this.add.image(cx, cy, tex(slot.icon));
         icon.setInteractive({ useHandCursor: true });
-        icon.on('pointermove', () => this._showBackpackTooltip(slot));
-        icon.on('pointerdown', () => this._showBackpackTooltip(slot));
+        icon.on('pointermove', (p) => this._packHover(slot, p));
+        icon.on('pointerdown', (p) => this._packPress(slot, p));
         const count = this.add.text(cx + 16, cy + 15, String(slot.count), {
           ...f, fontSize: '11px', color: '#f7d698', fontStyle: 'bold',
         }).setOrigin(1, 1);
@@ -5918,7 +6016,7 @@ rations, and your name on the manifest.
         this._backpackDynamic.push(icon, count);
       }
     }
-    const tip = this.add.text(0, gridY + layout.height + 10, 'hover a slot for its details', {
+    const tip = this.add.text(0, gridY + layout.height + 10, 'DRAG A SLOT ONTO ANOTHER TO REORDER · DROP ON A PIN SLOT (6-10) TO PIN', {
       ...f, fontSize: '11px', color: '#a9d9d0', align: 'center', wordWrap: { enable: true, width: 440 },
     }).setOrigin(0.5, 0);
     this.backpackPanel.add(tip);
@@ -5926,9 +6024,120 @@ rations, and your name on the manifest.
     this._backpackTooltip = tip;
   }
 
-  // Tooltip line under the grid — shows the hovered slot's details (label ×count · sell CR + blurb).
-  _showBackpackTooltip(slot) {
-    if (this._backpackTooltip) this._backpackTooltip.setText(tooltip(slot) || 'empty slot');
+  // ── SF106 — pack hover: the slate tooltip box near the pointer with name,
+  //    category and sell price (plus the count). ──
+  _packHover(slot, pointer) {
+    if (!slot || !slot.id) { this._hidePackFloatTooltip(); return; }
+    const info = itemInfo(slot.id);
+    const label = info.label || slot.id;
+    const cat = info.category || 'misc';
+    const price = info.sell || 0;
+    const text = `${label} ×${slot.count}\n${cat} · sells ${price} CR`;
+    const boxW = Math.max(140, text.split('\n')[0].length * 6.4 + 24);
+    if (this._packFloat) {
+      this._packFloat.text.setText(text);
+      this._packFloat.box.width = boxW;
+      this._packFloat.box.height = 40;
+    } else {
+      const box = this.add.rectangle(0, 0, boxW, 40, 0x0d1624, 0.96)
+        .setStrokeStyle(1, 0x2c3c50).setDepth(1201).setScrollFactor(0);
+      const text = this.add.text(0, 0, text, {
+        ...f, fontSize: '11px', color: '#e8ecff', align: 'left', lineSpacing: 2,
+      }).setOrigin(0, 0).setDepth(1202).setScrollFactor(0);
+      this._packFloat = { box, text };
+    }
+    if (pointer) {
+      const bx = pointer.x + 16, by = pointer.y - 46;
+      this._packFloat.box.setPosition(bx + boxW / 2, by + 20);
+      this._packFloat.text.setPosition(bx + 10, by + 8);
+    }
+    this._packFloat.box.setVisible(true);
+    this._packFloat.text.setVisible(true);
+  }
+
+  _hidePackFloatTooltip() {
+    if (this._packFloat) {
+      this._packFloat.box.destroy();
+      this._packFloat.text.destroy();
+      this._packFloat = null;
+    }
+  }
+
+  // ── SF106 — pack drag-and-drop ──
+  // pointerdown on a filled slot starts a drag; the ghost icon follows the
+  // pointer once it moves 6 px (the drag threshold). Drop on another grid slot
+  // reorders (_packOrder via the pure moveItem), drop on the pin strip pins the
+  // item to hotbar 6-10 (sf.hotbarPins). A tap (no threshold crossed) still
+  // shows the tooltip. reducedMotion keeps the same rules minus the ghost.
+  _packPress(slot, pointer) {
+    if (!slot || !slot.id) return;
+    this._packHover(slot, pointer);
+    this._drag = {
+      id: slot.id,
+      fromIndex: slot.index,
+      startX: pointer.x, startY: pointer.y,
+      moved: false,
+      ghost: null,
+    };
+  }
+
+  _packDragUpdate(pointer) {
+    const d = this._drag;
+    if (!d) return;
+    if (!d.moved && Math.abs(pointer.x - d.startX) < PACK_DRAG_THRESHOLD
+      && Math.abs(pointer.y - d.startY) < PACK_DRAG_THRESHOLD) return;
+    d.moved = true;
+    // Ghost icon follows the pointer (skipped under reduced motion — the drag
+    // still works; the drop rules below are unchanged).
+    if (!reducedMotion()) {
+      if (!d.ghost) {
+        d.ghost = this.add.image(pointer.x, pointer.y, tex(`item.${d.id}`))
+          .setOrigin(0.5).setScale(0.85).setAlpha(0.85).setDepth(1200).setScrollFactor(0);
+      } else {
+        d.ghost.setPosition(pointer.x, pointer.y);
+      }
+    }
+  }
+
+  _packDrop(pointer) {
+    const d = this._drag;
+    this._drag = null;
+    if (d && d.ghost) d.ghost.destroy();
+    if (!d || !d.moved) return;
+    if (!this.showingBackpack || !this.backpackPanel || !this.backpackPanel.visible) return;
+
+    // 1) Drop on the pin strip → pin the item to the hotbar (6-10).
+    const panel = this.backpackPanel;
+    const px = pointer.x - panel.x, py = pointer.y - panel.y;
+    for (const pin of this._backpackPinSlots || []) {
+      const c = pin.cell;
+      if (px >= c.x - 25 && px < c.x + 25 && py >= c.y - 25 && py < c.y + 25) {
+        const pins = (this._hotbarPins || []).slice();
+        if (!pins.includes(d.id)) {
+          pins.push(d.id);
+          if (pins.length > 5) pins.shift();    // 5 item slots — the oldest pin yields
+          this._hotbarPins = pins;
+          this._saveHotbarPins();
+        }
+        this._invSig = '';                      // rebuild the bar with the new pins
+        this._refreshHotbar();
+        if (this.audio) this.audio.sfx('ui_tick', { volume: 0.3 });
+        this.showToast(`Pinned to the hotbar — slot ${pin.index + 1}.`);
+        this._renderBackpack();
+        return;
+      }
+    }
+
+    // 2) Drop on another grid slot → reorder (pure moveItem on the pack order).
+    const layout = this._backpackLayout;
+    if (!layout) return;
+    const slot = hitTest(layout, px - (-layout.width / 2), py - this._backpackGridY);
+    if (slot && slot.index !== d.fromIndex) {
+      this._packOrder = moveItem(this._packOrder || [], d.id, slot.index);
+      this._savePackOrder();
+      if (this.audio) this.audio.sfx('ui_tick', { volume: 0.3 });
+      this._renderBackpack();
+    }
   }
 
   // ── Smithy: per-tool upgrades for credits (Slice 4). Rows are tap-friendly
