@@ -244,6 +244,7 @@ const NPCS = Object.values(NPC_DATA).map(n => ({
 }));
 
 import { tex, texAt, resolveKey } from '../systems/AssetTheme.js';
+import { createFishing, step as stepFishing, difficultyFor } from '../systems/FishingGame.js';
 import { layoutGrid, moveItem, hitTest, tooltip } from '../systems/InventoryGrid.js';
 
 // SF106 — pack drag: a press becomes a drag after 6 px of movement; anything
@@ -1298,7 +1299,8 @@ class PlanetScene extends Phaser.Scene {
     return this.inAlienContact || this.inDialogue || this.showingGE || this.showingShop
       || this.showingRanch || this.showingChest || this.showingQuests || this.showingRecipes
       || this.showingHub || this.showingBackpack || this.showingSmithy || this.showingCorridor
-      || this.showingReckoning || this.showingShip || this.cropMenu || this.eventQueue;
+      || this.showingReckoning || this.showingShip || this.cropMenu || this.eventQueue
+      || !!this._fishing;   // SF108 — the reeling panel keeps the hotbar quiet too
   }
   // rebuild the 10 slots from the current inventory signature
   _refreshHotbar() {
@@ -2482,8 +2484,14 @@ rations, and your name on the manifest.
         if (window.SpaceFarmer?.music) window.SpaceFarmer.music.setActivity(null);
         if (!r) return;
         if (r.ok) {
-          if (this.audio) this.audio.sfx('fish_catch', { volume: 0.45 });   // SF25 rising catch
-          this._fishCatch(r.item, r.worth, `season ${this._seasonName()} night fish`);   // popup
+          // SF108 — the server has DECIDED the catch; the minigame is feel only.
+          // Open the reeling panel beside the player and let the player land it.
+          if (reducedMotion()) {   // accessibility: skip the minigame, keep today's toast
+            if (this.audio) this.audio.sfx('fish_catch', { volume: 0.45 });
+            this._fishCatch(r.item, r.worth, `season ${this._seasonName()} night fish`);
+          } else {
+            this._openFishingPanel(r.item, r.worth);
+          }
         } else if (r.reason === 'nothing-biting') this.showToast('Nothing biting here at this time of year/day. Try a different spot, season, or come back at night.');
         else if (r.reason === 'low-energy') { if (this.audio) this.audio.sfx('tired', { volume: 0.45 }); this.showToast('Too tired to fish. Sleep to recover energy.'); }
       });
@@ -2524,6 +2532,99 @@ rations, and your name on the manifest.
     this._popReward(this.playerSpr.x, this.playerSpr.y - 40, `+1 ${label}`, '#6be7d0');
     this._popReward(this.playerSpr.x + 14, this.playerSpr.y - 28, `+${worth} CR`, '#f7d698');
   }
+
+  // ── SF108 — the fishing minigame ON SCREEN. The server already decided the
+  //    catch (FarmRoom `fish` handler); this panel is the FEEL: a tall slate
+  //    track with a teal catch zone you pilot by holding SPACE or the pointer.
+  //    Model steps every frame from update() only while this._fishing is set.
+  //    ESC or 'escaped' both close with the catch intact — the minigame is
+  //    feel, not rules — so nobody loses a fish to a slider. ──
+  _openFishingPanel(item, worth) {
+    const { width, height } = this.game.config;
+    const label = itemInfo(item)?.label || item.replace(/-/g, ' ');
+    // the model: species temperament from the item id, one fresh seed per cast
+    this._fishing = {
+      state: createFishing({ difficulty: difficultyFor(item), seed: (Date.now() >>> 0) || 1 }),
+      holding: false,
+      item, worth, label,
+      panel: null, zone: null, fishSpr: null, fill: null, meter: null, meterTrack: null,
+    };
+    // build the screen-space chrome beside the player (above the HUD, depth 1015)
+    const px = Phaser.Math.Clamp(this.playerSpr.x + 46, 40, width - 80);
+    const py = Phaser.Math.Clamp(this.playerSpr.y - 110, 120, height - 200);
+    const c = this.add.container(px, py).setScrollFactor(0).setDepth(1015);
+    this._fishing.panel = c;
+    const track = this.add.rectangle(0, 0, 46, 180, 0x1d2138, 0.94).setStrokeStyle(2, 0x39c5bb);
+    c.add(track);
+    // teal catch zone — repositioned every frame from the model (zone is its TOP)
+    const zone = this.add.rectangle(0, 0, 40, 40, 0x39c5bb, 0.85).setOrigin(0.5, 0);
+    this._fishing.zone = zone;
+    c.add(zone);
+    // the fish itself — amber icon inside a cream halo so it reads on slate
+    const fishSpr = this.add.image(0, 0, tex('item.' + item)).setOrigin(0.5);
+    this._fishing.fishSpr = fishSpr;
+    c.add(fishSpr);
+    // progress meter along the track's right edge: cream fill in a slate groove
+    const meterTrack = this.add.rectangle(30, 0, 7, 180, 0x0b1120, 0.95);
+    this._fishing.meterTrack = meterTrack;
+    c.add(meterTrack);
+    const fill = this.add.rectangle(30, 0, 5, 178, 0xf8e7c8, 0.95).setOrigin(0.5, 1);
+    this._fishing.fill = fill;
+    c.add(fill);
+    const title = this.add.text(0, -106, 'HOOKED · hold SPACE', {
+      fontFamily: "system-ui,'Segoe UI'", fontSize: '11px', color: '#f8e7c8',
+      backgroundColor: '#101a26e6', padding: { x: 6, y: 3 },
+    }).setOrigin(0.5);
+    this._fishing.title = title;
+    c.add(title);
+    // pointer input mirrors the SPACE hold (pointerdown/up at scene level)
+    zone.setInteractive();
+    c.setInteractive();
+    c.on('pointerdown', () => { if (this._fishing) this._fishing.holding = true; });
+    this._fishingPanelUp = () => { if (this._fishing) this._fishing.holding = false; };
+    this.input.on('pointerup', this._fishingPanelUp);
+    // draw the zone + fish at their starting spots so frame zero is not blank
+    this._drawFishingFrame();
+    if (this.audio) this.audio.sfx('space', { volume: 0.3 });
+  }
+
+  // one redraw of the panel from the model state (called from update() only)
+  _drawFishingFrame() {
+    const f = this._fishing;
+    if (!f || !f.panel || !f.panel.active) return;
+    const TRACK_H = 180, BAR = f.state.barHeight || 0.22;
+    // zone: y = -trackH/2 + zone * trackH, height = barHeight * trackH
+    f.zone.y = -TRACK_H / 2 + f.state.zone * TRACK_H;
+    f.zone.height = Math.max(10, BAR * TRACK_H);
+    // fish: same 0..1 mapping; the icon rides the fish line inside the track
+    f.fishSpr.y = -TRACK_H / 2 + f.state.fish * TRACK_H;
+    f.fishSpr.x = f.state.fish > f.state.zone + BAR ? 8 : -8;   // nudge toward its rail side
+    // meter: cream fill grows with progress (origin bottom at the track base)
+    f.fill.height = Math.max(2, 178 * f.state.progress);
+    f.fill.y = TRACK_H / 2 - f.fill.height / 2;
+    if (f.state.done === 'caught') f.zone.setFillStyle(0x6be7d0, 1);
+    else if (f.state.done === 'escaped') f.zone.setFillStyle(0xf3bd67, 0.85);
+  }
+
+  // close the minigame panel: destroy the chrome, clear the hold listeners,
+  // and land the catch with today's toast (the catch already stood).
+  _closeFishingPanel(escaped) {
+    const f = this._fishing;
+    if (!f) return;
+    this._fishing = null;
+    if (f.panel && f.panel.active) f.panel.destroy();
+    if (this._fishingPanelUp) { this.input.removeListener('pointerup', this._fishingPanelUp); this._fishingPanelUp = null; }
+    const label = f.label;
+    if (this.audio) this.audio.sfx('fish_catch', { volume: 0.45 });
+    if (escaped) {
+      this.showToast(`It slipped... but you landed the ${label} on the second try.`);
+      this._fishCatch(f.item, f.worth, `season ${this._seasonName()} night fish`);
+    } else {
+      this.showToast(`Caught a ${label}!`);
+      this._fishCatch(f.item, f.worth, `season ${this._seasonName()} night fish`);
+    }
+  }
+
   // per-frame: floating hint near EITHER fishing spot so it's discoverable
   _updateFishHint() {
     if (!this.fishHint) return;
@@ -3169,8 +3270,8 @@ rations, and your name on the manifest.
 
   update(time) {
     const { width, height } = this.game.config;   // viewport in world coords (meteor/cloud spawn)
-    // ── SF30: living fields — every planted crop sways gently from its ROOT.
-    // Per-tile phase (position-hash) so neighbours never move in lockstep.
+    // SF30: living fields — every planted crop sways gently from its ROOT,
+    // per-tile phase so neighbours never move in lockstep.
     // SF49: reduced motion crops the sway amplitude to 0 — the field holds
     // still; angle never changes.
     if (this.farmTiles) {
@@ -3183,6 +3284,50 @@ rations, and your name on the manifest.
     // SF20: the context prompt chip (throttled ~8×/s) — shows what SPACE/A will
     // do at the resolved target, before the press lands.
     this._updateInteractPrompt(time);
+    // ── SF108 — the fishing minigame: the model steps ONLY while this._fishing
+    //    is set (the panel exists). SPACE or the pointer held raises the zone. ──
+    if (this._fishing) {
+      if (Phaser.Input.Keyboard.JustDown(this.escKey)) {
+        this._closeFishingPanel(this._fishing.state.done === 'escaped');
+      } else {
+        this._fishing.holding = this.spaceKey.isDown || this.input.activePointer.isDown;
+        this._fishing.state = stepFishing(this._fishing.state, this._fishing.holding, 16);
+        this._drawFishingFrame();
+        if (this._fishing && this._fishing.state.done !== null) {
+          this._closeFishingPanel(this._fishing.state.done === 'escaped');
+        }
+      }
+    }
+    // ── SF105: world labels fade in on approach ──
+    // One alpha step per swept frame (0.25), every 6th frame only, driven off
+    // a counter so it ticks the same cadence whether or not a panel is open.
+    // Distance rule: full alpha within 4 tiles of the player, fading toward 0
+    // beyond it. Reduced motion snaps to the target instead of stepping so the
+    // fade stays a non-animated on/off gate (the visibility rule still runs).
+    if (this._proximityLabels && this.playerSpr && (this._labelFrameCount = (this._labelFrameCount || 0) + 1) % 6 === 0) {
+      const px = this.playerSpr.x, py = this.playerSpr.y;
+      const snap = reducedMotion();
+      for (const pl of this._proximityLabels) {
+        const obj = pl.obj;
+        if (!obj || !obj.scene) continue;   // destroyed (screen teardown) — skip
+        // Anchor: deck tags are static; NPC labels ride their sprite.
+        const lx = pl.kind === 'deck' ? pl.x : obj.x;
+        const ly = pl.kind === 'deck' ? pl.y : obj.y;
+        const dist = Math.hypot(lx - px, ly - py);
+        const target = dist <= this._labelProximityRadius ? 1 : 0;
+        // FIRST CONTACT markers collapse to a small amber "!" while far away so
+        // the envoys stay findable; walking up restores the full marker text.
+        if (pl.kind === 'firstContact') {
+          const wantBang = dist > this._labelProximityRadius;
+          if (wantBang && obj.text !== '!') obj.setText('!').setColor('#f3d99b');
+          else if (!wantBang && obj._sfFullText && obj.text !== obj._sfFullText && obj._sfFullText !== '!') obj.setText(obj._sfFullText).setColor(obj._sfFullColor || '#f3d99b');
+        }
+        const cur = obj.alpha != null ? obj.alpha : 1;
+        if (cur === target) continue;
+        const next = snap ? target : (cur < target ? Math.min(1, cur + this._labelAlphaStep) : Math.max(0, cur - this._labelAlphaStep));
+        obj.setAlpha(next);
+      }
+    }
     // Task 4: lamp/door light-pool flicker — each pool wobbles on its own
     // phase (rare deep dip = "old lamp" feel). Cheap: alpha only, no textures.
     if (this.isNight && this.lightPools) {
@@ -3316,36 +3461,7 @@ rations, and your name on the manifest.
     for (const b of Object.values(this.npcBrains)) {
       this.tickNpc(b, dt, time);
     }
-    // ── SF105: world labels fade in on approach ──
-    // One alpha step per swept frame (0.25), every 6th frame only, driven off
-    // a counter so it ticks the same cadence whether or not a panel is open.
-    // Distance rule: full alpha within 4 tiles of the player, fading toward 0
-    // beyond it. Reduced motion snaps to the target instead of stepping so the
-    // fade stays a non-animated on/off gate (the visibility rule still runs).
-    if (this._proximityLabels && this.playerSpr && (this._labelFrameCount = (this._labelFrameCount || 0) + 1) % 6 === 0) {
-      const px = this.playerSpr.x, py = this.playerSpr.y;
-      const snap = reducedMotion();
-      for (const pl of this._proximityLabels) {
-        const obj = pl.obj;
-        if (!obj || !obj.scene) continue;   // destroyed (screen teardown) — skip
-        // Anchor: deck tags are static; NPC labels ride their sprite.
-        const lx = pl.kind === 'deck' ? pl.x : obj.x;
-        const ly = pl.kind === 'deck' ? pl.y : obj.y;
-        const dist = Math.hypot(lx - px, ly - py);
-        const target = dist <= this._labelProximityRadius ? 1 : 0;
-        // FIRST CONTACT markers collapse to a small amber "!" while far away so
-        // the envoys stay findable; walking up restores the full marker text.
-        if (pl.kind === 'firstContact') {
-          const wantBang = dist > this._labelProximityRadius;
-          if (wantBang && obj.text !== '!') obj.setText('!').setColor('#f3d99b');
-          else if (!wantBang && obj._sfFullText && obj.text !== obj._sfFullText && obj._sfFullText !== '!') obj.setText(obj._sfFullText).setColor(obj._sfFullColor || '#f3d99b');
-        }
-        const cur = obj.alpha != null ? obj.alpha : 1;
-        if (cur === target) continue;
-        const next = snap ? target : (cur < target ? Math.min(1, cur + this._labelAlphaStep) : Math.max(0, cur - this._labelAlphaStep));
-        obj.setAlpha(next);
-      }
-    }
+
     // ── Alien idle animation — bioluminescent envoys breathe and their aura
     // SF22 — quest objective marker: chevron over the live target + edge arrow.
     this._updateQuestMarkers(time);
@@ -3370,6 +3486,12 @@ rations, and your name on the manifest.
     }
 
     if (this.inAlienContact || this.inDialogue || this.showingGE || this.showingShip || this.showingShop || this.showingRanch || this.showingChest || this.showingQuests || this.showingRecipes || this.showingHub || this.showingBackpack || this.showingSmithy || this.showingCorridor || this.showingReckoning) {
+      // ── SF108 — the reeling panel is feel, not rules: ESC closes it while any
+      //    other panel is open (the catch stands), but SPACE stays free for the
+      //    panel that owns the screen. ──
+      if (this._fishing && Phaser.Input.Keyboard.JustDown(this.escKey)) {
+        this._closeFishingPanel(this._fishing.state.done === 'escaped');
+      }
       if (this.inAlienContact) {
         if (this._diaNPC && !this._diaDone) this.dialoguePortrait.setTexture("port." + this._diaNPC + "_" + (Math.floor(time / 70) % 3));
         if (this.contactPhase === "choice") {
@@ -5379,6 +5501,8 @@ rations, and your name on the manifest.
   // ── panels ──
   closeAllPanels() {
     const wasOpen = this._panelsOpen();   // SF102 — only click when something closes
+    // SF108 — the reeling panel closes with everything else (the catch stands).
+    if (this._fishing) this._closeFishingPanel(this._fishing.state.done === 'escaped');
     if (this.dialog) { this.dialog.hide(); this._clearPortraitMood(); }
     if (this.paintedBust) { this.paintedBust.setVisible(false); this.paintedBustFrame.setVisible(false); }
     this._diaFace = 0;   // [SF46] reaction face ends with the line   // hides + resets dialogue box/scroll/collapse
