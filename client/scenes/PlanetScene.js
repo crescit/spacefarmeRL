@@ -21,7 +21,7 @@ import { reducedMotion, setReducedMotion } from '../systems/Motion.js';
 import { questView, questChip, QUESTS, QUEST_ORDER, rewardLine } from '../systems/QuestSystem.js';
 import { calendar, SEASON_NAMES, DAYS_PER_SEASON } from '../systems/CalendarService.js';
 import { schemaEntries } from '../systems/NetworkSystem.js';
-import { clockLabel, dateLabel, isLate } from '../systems/Clock.js';
+import { clockLabel, dateLabel, isLate, birthdayToday } from '../systems/Clock.js';
 // B-612 weather service (shared/weather.js): server-authoritative weather when the room state carries it
 // (SF95); offline falls back to deterministic weatherFor(1, day, season, false). Same dual-load pattern as
 // CalendarService: the browser gets the global from index.html's <script>, Node tests use createRequire.
@@ -3911,7 +3911,14 @@ rations, and your name on the manifest.
     const timeUnits = (net && net.connected && net.room && net.room.state && typeof net.room.state.time === 'number')
       ? net.room.state.time
       : (this._offlineTime || 0);
-    if (this.clockDate) this.clockDate.setText(dateLabel(this.dayCount));
+    if (this.clockDate) {
+      // SF99 — the date line grows a birthday tail: 'Mon 5 Spring · 🎂 Nova'.
+      // Same NPC_DATA birthday table the server's x8 gift bonus reads, so the
+      // clock and the gift rule can never disagree about whose day it is.
+      const birthdays = birthdayToday(Object.values(NPC_DATA), this.dayCount || 1);
+      const tail = birthdays.map((id) => NPC_DATA[id].name).join(', ');
+      this.clockDate.setText(dateLabel(this.dayCount || 1) + (tail ? ` · 🎂 ${tail}` : ''));
+    }
     if (this.clockTime) {
       this.clockTime.setText(clockLabel(timeUnits));
       this.clockTime.setColor(isLate(timeUnits) ? '#f3bd67' : '#effff9');
@@ -5061,12 +5068,20 @@ rations, and your name on the manifest.
     if (net && net.connected) {
       net.request('gift', { npc: npc.id, item }).then(res => {
         if (!res || !res.ok) {
-          this.showDialogueResponse(`${npc.name}: (no item)`);
+          // SF99 — authority reasons surface as toasts, not a shrug line.
+          if (res && res.reason === 'gift-limit') {
+            this.showToast(`${npc.name} already got two gifts this week.`);
+          } else {
+            this.showDialogueResponse(`${npc.name}: (no item)`);
+          }
           return;
         }
         // apply authoritative result
         this.friendships[npc.id] = res.value;
         this.inventory[item] = res.remaining;
+        // SF99 — a birthday reply opens with the celebration line (the x8
+        // bonus is server-side; the client just reads `birthday`).
+        const birthdayLine = res.birthday ? `Happy birthday, ${npc.name}!\n` : '';
         const reactions = {
           loved: data.lovedGiftResponse || "That's amazing!",
           liked: data.giftResponse || 'Thank you!',
@@ -5074,7 +5089,7 @@ rations, and your name on the manifest.
           neutral: data.giftResponse || 'Oh, thank you.',
         };
         const arrows = { loved: '+15', liked: '+5', hated: '-8', neutral: '+2' };
-        this.showDialogueResponse(`${npc.name}: ${reactions[res.tier]}\n[${res.tier.toUpperCase()}] ${arrows[res.tier]} friendship → (${res.value}/100)`, GIFT_FACE[res.tier] || 0);
+        this.showDialogueResponse(`${birthdayLine}${npc.name}: ${reactions[res.tier]}\n[${res.tier.toUpperCase()}] ${arrows[res.tier]} friendship → (${res.value}/100)`, GIFT_FACE[res.tier] || 0);
         if (res.event) this.showHeartEvent(npc, res.event);
       });
     } else {
@@ -5082,13 +5097,21 @@ rations, and your name on the manifest.
       const tier = data.lovedGift === item ? 'loved' : (data.likedGifts || []).includes(item) ? 'liked' : (data.hatedGifts || []).includes(item) ? 'hated' : 'neutral';
       const delta = { loved: 15, liked: 5, hated: -8, neutral: 2 }[tier];
       this.friendships[npc.id] = Math.max(0, Math.min(100, (this.friendships[npc.id] || 0) + delta));
+      // SF99 — offline fallback honours the same two surfaces: a gift-limit
+      // toast when two gifts were already given this week, and a birthday
+      // celebration line (offline deltas are not multiplied — no room clock).
+      const giftLimit = (this._giftWeekCounts ||= {})[npc.id] >= 2;
+      this._giftWeekCounts[npc.id] = giftLimit ? this._giftWeekCounts[npc.id] : (this._giftWeekCounts[npc.id] || 0) + 1;
+      if (giftLimit) { this.showToast(`${npc.name} already got two gifts this week.`); return; }
+      const isBirthday = birthdayToday(Object.values(NPC_DATA), this.dayCount || 1).includes(npc.id);
+      const birthdayLine = isBirthday ? `Happy birthday, ${npc.name}!\n` : '';
       const reactions = {
         loved: data.lovedGiftResponse || "That's amazing!",
         liked: data.giftResponse || 'Thank you!',
         hated: data.hatedGiftResponse || "...this isn't really my thing.",
         neutral: data.giftResponse || 'Oh, thank you.',
       };
-      this.showDialogueResponse(`${npc.name}: ${reactions[tier]}\n[${tier.toUpperCase()}] → (${this.friendships[npc.id]}/100)`, GIFT_FACE[tier] || 0);
+      this.showDialogueResponse(`${birthdayLine}${npc.name}: ${reactions[tier]}\n[${tier.toUpperCase()}] → (${this.friendships[npc.id]}/100)`, GIFT_FACE[tier] || 0);
     }
   }
 

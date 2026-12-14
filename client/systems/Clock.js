@@ -40,3 +40,25 @@ export function dateLabel(day, daysPerSeason = 30, seasonNames = ['Spring', 'Sum
 export function isLate(units) {
   return minutesFor(units) >= 1440;
 }
+
+// SF99 — NPC birthdays on the clock: which of the StoryBank NPCs (shared/
+// story/npcs.js, the one birthday table the server's x8 gift bonus also reads)
+// has a birthday on absolute `day`. npc.birthday is { season, day } with day
+// counted 1..daysPerSeason; the season of a birthday is the day's position
+// WITHIN the year (season 0 = Spring, 3 = Winter), so it wraps with the
+// calendar: year 2 day 5 == year 1 day 5, forever. Returns npc ids (two
+// colony birthdays on one day are legal; order follows the input).
+export function birthdayToday(npcs, day, daysPerSeason = 30) {
+  if (!Array.isArray(npcs) || !npcs.length) return [];
+  const d = Math.floor(day);
+  if (!Number.isFinite(d) || d < 1) return [];
+  const span = Math.max(1, Math.floor(daysPerSeason) || 30);
+  const season = Math.floor(((d - 1) % (span * 4)) / span);
+  const dayInSeason = ((d - 1) % span) + 1;
+  return npcs
+    .filter((n) => {
+      const b = n && n.birthday;
+      return !!b && b.season === season && b.day === dayInSeason;
+    })
+    .map((n) => n.id);
+}

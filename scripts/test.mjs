@@ -55,6 +55,7 @@ const offline = [
   'tests/verify_debris_wired.mjs',
   'tests/verify_sprinklers.mjs',
   'tests/verify_pass_out.mjs',
+  'tests/verify_birthday_ui.mjs',
 ];
 const live = [
   'tests/verify_cooking_wire.mjs',
