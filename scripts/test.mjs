@@ -66,6 +66,7 @@ const offline = [
   'tests/verify_inventory_drag.mjs',
   'tests/verify_fishing_game.mjs',
   'tests/verify_fishing_wired.mjs',
+  'tests/verify_footstep_tile.mjs',
 ];
 const live = [
   'tests/verify_cooking_wire.mjs',
