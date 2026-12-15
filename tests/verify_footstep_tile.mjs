@@ -28,7 +28,8 @@ check('update() reads the ground grid for footsteps', uses.length > 0);
 for (const u of uses) {
   const before = body.slice(0, u.index);
   for (const name of [u[1], u[2]].filter(Boolean)) {
-    const declared = new RegExp(`\\b(const|let|var)\\s+${name}\\b`).test(before);
+    const declared = new RegExp(`\\b(const|let|var)\\s+${name}\\b`).test(before)
+      || new RegExp(`\\b(const|let|var)\\s+\\w+\\s*=[^;\\n]*,\\s*${name}\\s*=`).test(before);
     check(`'${name}' is declared before this.ground[...] in update()`, declared);
   }
 }

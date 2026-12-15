@@ -3717,12 +3717,9 @@ rations, and your name on the manifest.
     if (moving && (fKey % 2) === 0 && fKey !== this._lastStepFrame
         && !this._panelsOpen() && this.audio) {
       this._lastStepFrame = fKey;
-      // SF113 — the tile under the player's feet (SF102 shipped these two names
-      // undefined: a ReferenceError on the first step killed Phaser's loop).
-      const groundX = Math.floor(this.playerSpr.x / T);
-      const groundY = Math.floor(this.playerSpr.y / T);
+      // tile under the feet (undeclared names here once froze the game loop)
+      const groundX = Math.floor(this.playerSpr.x / T), groundY = Math.floor(this.playerSpr.y / T);
       const under = this.ground && this.ground[groundY] && this.ground[groundY][groundX];
-      // SF102 — deck tread on plaza/path ground, grass tread everywhere else
       const stepKey = (under === 'plaza' || under === 'path') ? 'step_deck' : 'step_grass';
       this.audio.sfx(stepKey, { volume: 0.18 });
     } else if (!moving) {
