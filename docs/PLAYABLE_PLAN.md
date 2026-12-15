@@ -104,3 +104,24 @@ loops that make Stardew sticky (fishing minigame, mine descent, skills) are miss
 | SF110 | The Mines on screen: cave room | SF109 |
 | SF111 | Skills: farming/fishing/mining/foraging 1-10 with perks | |
 | SF112 | Skills page + level-up banner | SF111 |
+
+## Batch 4 (2026-12-14): basics first, worker GLM (glm-5.3-flash)
+
+A walk-through playtest (intro → ship → planet, real keys) found the game unplayable even though every Batch 3 gate
+was green: the gates read source text, and the live smoke never walked. Two blockers were fixed by hand before this
+batch: the planet froze on the first footstep (cad3d29) and the ship's greenhouse deck had no door (4f3c986,
+guarded by tests/verify_ship_reachable.mjs). SF113 adds a walking smoke that later cards extend. SF109-SF112 (mines,
+skills) wait for this batch.
+
+| Card | What | Depends |
+|---|---|---|
+| SF113 | Walk smoke: real keys intro → ship → planet, no teleports | |
+| SF114 | Planet farm: client field ↔ server 8x8 grid coordinates | SF113 |
+| SF115 | Pack panel clicks register (SF106 drag/pin/tooltip live) | SF113 |
+| SF116 | One press, one action: closing a dialogue never re-fires | SF113 |
+| SF117 | Cast from any lake edge; tool beats an NPC on your tile | SF116 |
+| SF118 | Intro: clean box, full-bleed art, continue/skip hint | SF113 |
+| SF119 | Ship text layout: labels, cues, toasts, tracker | SF113 |
+| SF120 | Ship tutorial flow: lines, checklist, hotbar keys, 300 cr gate | SF119, SF116 |
+| SF121 | Planet HUD: hotbar/stamina out of dialogues, truthful hints | SF113 |
+| SF122 | Planet bodies: fences, building depth, NPC personal space | SF113 |
