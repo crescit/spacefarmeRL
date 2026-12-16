@@ -13,7 +13,7 @@ srv=""; chr=""
 cleanup() {
   [ -n "$chr" ] && kill "$chr" 2>/dev/null
   [ -n "$srv" ] && kill "$srv" 2>/dev/null
-  sleep 1; rm -rf "$PROFILE"
+  sleep 1; rm -rf "$PROFILE" 2>/dev/null || { sleep 2; rm -rf "$PROFILE" 2>/dev/null; }
 }
 trap cleanup EXIT INT TERM
 
@@ -35,4 +35,9 @@ for _ in $(seq 1 30); do
 done
 node client/_qa/playtest_full.mjs > "$LOG" 2>&1; rc=$?
 grep -E "^FAIL|PLAYTEST" "$LOG" | cut -c1-600
+# SF113 — walk the opening with real keys (fresh browser context, no teleports)
+WALK_LOG="${WALK_SMOKE_LOG:-${TMPDIR:-/tmp}/sf_walk_smoke.log}"
+node client/_qa/walk_smoke.mjs > "$WALK_LOG" 2>&1; wrc=$?
+grep -E "^FAIL|WALK:" "$WALK_LOG" | cut -c1-600
+[ $rc -eq 0 ] && rc=$wrc
 exit $rc
