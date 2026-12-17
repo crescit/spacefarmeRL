@@ -776,7 +776,7 @@ for (const [name, spot] of [['mine', MINE_SPOT], ['deep drop', DEEP_DROP_SPOT]])
 
 // ── 17. SF13 gate: the crawl panel fits its text (height derived from text
 //     bounds + 28px padding, no fixed 300 slab), frames itself colony-style
-//     (1px teal stroke + 4 corner bracket ticks + two-stacked-rect gradient),
+//     (one rounded panel with a teal stroke since SF118 + 4 corner bracket ticks),
 //     and the BEEP droid's drift lane is bounds-checked against the panel rect
 //     so the cameo stays in the outer margins, never over the text.
 //     Negative control: FAILS on the old code (fixed 300px height, 3px stroke,
@@ -793,11 +793,11 @@ for (const [name, spot] of [['mine', MINE_SPOT], ['deep drop', DEEP_DROP_SPOT]])
   check('SF13 crawl text style is single-sourced (sampler reuses it)', /const crawlStyle = \{/.test(introSrc) &&
     /const sampler = this\.add\.text\(width \/ 2, height \* 0\.42, sampleText, crawlStyle\)/.test(introSrc) &&
     /'', crawlStyle\)/.test(crawlBlock));
-  check('SF13 panel stroke is 1px teal', /setStrokeStyle\(1,\s*0x39c5bb/.test(crawlBlock));
+  check('SF13 panel stroke is thin teal', /lineStyle\(1\.5,\s*0x39c5bb/.test(crawlBlock));
   check('SF13 corner bracket ticks drawn (colony style)', /_drawCrawlBrackets\(brackets/.test(crawlBlock) &&
     /lineStyle\(2,\s*0x67e1cd/.test(crawlBlock));
   check('SF13 bracket arms + inset are numeric constants', /const inset = 6/.test(introSrc) && /const arm = 14/.test(introSrc));
-  check('SF13 vertical gradient = two stacked backing rects', /crawlPanelTop/.test(crawlBlock));
+  check('SF118 the panel is one rounded rect (no inner edge through the text)', /fillRoundedRect\(left, top, panelW, panelH/.test(crawlBlock) && !/crawlPanelTop/.test(crawlBlock));
   check('SF13 droid lane is derived from the panel rect bounds', /droidLane|laneTop|laneBottom/.test(crawlBlock) &&
     /crawlPanelRect\s*=\s*\{ left:/.test(crawlBlock));
   check('SF13 lane keeps 22px + half-sprite margin outside the panel', /- 22 - droidHalf/.test(crawlBlock) &&

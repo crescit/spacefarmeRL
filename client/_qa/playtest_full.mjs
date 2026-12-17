@@ -78,7 +78,7 @@ return g.scene.getScenes().map(s=>s.scene.key+'='+(s.sys.isActive()?'active':s.i
 check('boot: intro active', /IntroScene=active/.test(st || ''), st);
 await shot('01_intro_crawl.png');
 // skip crawl → title, then begin → ship
-await key(' ', 32); await sleep(600);
+await key('Escape', 27); await sleep(600);   // SF118: ESC skips the crawl, SPACE turns its pages
 await key(' ', 32); await sleep(1200);
 st = await evl(`(function(){const g=window.SpaceFarmer&&window.SpaceFarmer.game;if(!g)return 'no-game';
 return g.scene.getScenes().map(s=>s.scene.key+'='+(s.sys.isActive()?'active':s.isPaused?'paused':'sleeping')).join(',');})()`);

@@ -6,11 +6,29 @@ import { AudioSystem } from '../systems/AudioSystem.js';
 import { TouchControls } from '../systems/TouchControls.js';
 import { story } from '../systems/StoryService.js';
 import { tex } from '../systems/AssetTheme.js';
+import { reducedMotion } from '../systems/Motion.js';
 
 // The opening crawl and title-card copy live in the StoryBank
 // (shared/story/intro.js) — the ONLY source for these words. We render
 // story.intro.* here so the browser, docs, and tooling can never drift.
 const INTRO_TEXT = story.intro.crawl;
+
+const CRAWL_WINDOW = 7;        // lines the text box holds
+const PAGE_HOLD_MS = 3200;     // a finished page waits this long before turning itself
+const LONG_PRESS_MS = 650;     // touch: hold to skip to the title
+
+// SF118 — the crawl in pages: whole paragraphs (blank lines split them), packed until the box is full.
+function crawlPages(lines, max = CRAWL_WINDOW) {
+  const paras = [[]];
+  for (const l of lines) { if (l === '') paras.push([]); else paras[paras.length - 1].push(l); }
+  const pages = [];
+  for (const p of paras.filter((x) => x.length)) {
+    const last = pages[pages.length - 1];
+    if (last && last.length + 1 + p.length <= max) last.push('', ...p);
+    else pages.push([...p]);
+  }
+  return pages.map((p) => p.join('\n'));
+}
 
 class IntroScene extends Phaser.Scene {
   constructor() {
@@ -37,6 +55,13 @@ class IntroScene extends Phaser.Scene {
     // The shutdown hook restores it when Spaceship/Planet take over.
     this.touchCtrl.hideInfo();
     this.events.on('shutdown', () => this.touchCtrl.showInfo());
+    // SF118 — the canvas is resized with the window; keep the paintings covering it.
+    const recover = () => {
+      if (this.shipArt && this.shipArt.active) this._coverArt(this.shipArt, 1.05, 30000);
+      if (this.keyArt && this.keyArt.active) { this.keyArt.setAlpha(1); this._coverArt(this.keyArt, 1.06, 24000); }
+    };
+    this.scale?.on?.('resize', recover);
+    this.events.on('shutdown', () => this.scale?.off?.('resize', recover));
 
     // ── Backdrop: nebula + planet + twinkling stars ──
     // QA 0904B.4: a single tileSprite shows the SAME blob cluster 3×3 → the
@@ -65,10 +90,8 @@ class IntroScene extends Phaser.Scene {
     if (this.textures.exists('art.crawl_shipbay')) {
       const t = this.textures.get('art.crawl_shipbay');
       t.setFilter(Phaser.Textures.FilterMode.NEAREST);
-      const src = t.getSourceImage();
-      const k = Math.max(width / src.width, height / src.height);
-      this.shipArt = this.add.image(width / 2, height / 2, 'art.crawl_shipbay').setScale(k).setAlpha(0.55);
-      this.tweens.add({ targets: this.shipArt, scale: k * 1.05, duration: 30000, ease: 'Sine.easeInOut', yoyo: true, repeat: -1 });
+      this.shipArt = this.add.image(width / 2, height / 2, 'art.crawl_shipbay').setAlpha(0.55);
+      this._coverArt(this.shipArt, 1.05, 30000);
     }
     this.planet = this.add.image(width - 170, height - 190, tex('fx.planet'));
     this.planet2 = this.add.image(120, 150, tex('fx.planet')).setScale(0.55).setAlpha(0.6).setFlipX(true);
@@ -158,15 +181,13 @@ class IntroScene extends Phaser.Scene {
     }).setOrigin(0.5).setVisible(this.landed);
     this.titleCard.add([orbit, titlePlate, this.houseImg, this.houseGlow, eyebrow, this.titleText, rule, this.subtitle, this.pressStart, this.continueHint]);
 
-    // ── Text crawl (big, bright, on a dark panel for legibility) ──
-    // Sliding window: only the last few lines stay on screen, so a long story
-    // reads like a crawl instead of overflowing the panel.
-    this.line = 0;
+    // ── Text crawl (big, bright, on a dark panel for legibility), one page at a time (SF118) ──
+    this.pages = crawlPages(INTRO_TEXT);
+    this.page = 0;
     this.charIndex = 0;
-    this.shownLines = [];
-    this.currentLine = '';
     this.titleShown = false;
-    this.crawlWindow = 7;
+    this.crawlWindow = CRAWL_WINDOW;
+    this._crawlTimer = null;
     const crawlStyle = {
       fontFamily: "system-ui, 'Segoe UI', 'Trebuchet MS', sans-serif",
       fontSize: '20px',
@@ -186,17 +207,16 @@ class IntroScene extends Phaser.Scene {
     sampler.destroy();
     const panelW = Math.min(Math.round(width * 0.8), 680);
     const panelY = height * 0.42;
-    // subtle vertical gradient: two stacked rects, darker crown over a base
-    const crownH = Math.round(panelH * 0.55);
-    const crawlPanelTop = this.add.rectangle(width / 2, panelY - panelH / 2 + crownH / 2, panelW, crownH, 0x141c2e, 0.88)
-      .setStrokeStyle(1, 0x39c5bb, 0.75);
-    const crawlPanelBase = this.add.rectangle(width / 2, panelY + panelH / 2 - (panelH - crownH) / 2, panelW, panelH - crownH, 0x232e43, 0.88)
-      .setStrokeStyle(1, 0x39c5bb, 0.75);
+    // SF118 — ONE rounded panel: the old two-rect gradient drew its inner edge straight through the text
+    const left = width / 2 - panelW / 2, top = panelY - panelH / 2;
+    const panel = this.add.graphics();
+    panel.fillStyle(0x1b2437, 0.9).fillRoundedRect(left, top, panelW, panelH, 14);
+    panel.lineStyle(1.5, 0x39c5bb, 0.75).strokeRoundedRect(left, top, panelW, panelH, 14);
     const brackets = this.add.graphics();
     brackets.lineStyle(2, 0x67e1cd, 0.85);
     this._drawCrawlBrackets(brackets, width / 2 - panelW / 2, panelY - panelH / 2, width / 2 + panelW / 2, panelY + panelH / 2);
     // dark backing panel so the crawl reads cleanly over the busy starfield
-    this.crawlPanel = this.add.container(0, 0).add([crawlPanelTop, crawlPanelBase, brackets]).setScrollFactor(0);
+    this.crawlPanel = this.add.container(0, 0).add([panel, brackets]).setScrollFactor(0);
     // geometry the droid's drift path is bounds-checked against every frame
     this.crawlPanelRect = { left: width / 2 - panelW / 2, right: width / 2 + panelW / 2, top: panelY - panelH / 2, bottom: panelY + panelH / 2 };
     // SF13: pick the droid's OUTER lane — above the panel band if the cameo
@@ -208,23 +228,40 @@ class IntroScene extends Phaser.Scene {
     this.droidLane = this.introDroid.y <= panelY ? laneTop : laneBottom;
     this.textObject = this.add.text(width / 2, panelY, '', crawlStyle)
       .setOrigin(0.5).setScrollFactor(0);
+    this.crawlHint = this.add.text(width / 2, panelY + panelH / 2 + 26, 'SPACE next · ESC skip', {
+      fontFamily: "system-ui, 'Segoe UI', 'Trebuchet MS', sans-serif", fontSize: '14px', color: '#f4ead2',
+      stroke: '#061116', strokeThickness: 3,
+    }).setOrigin(0.5).setScrollFactor(0);
 
-    // input: skip crawl (SPACE / A) or begin (once title shown)
+    // input: next page (SPACE / A / tap), skip to the title (ESC / long-press), begin (once title shown)
     // SF17: a returning player (sf_landed set by PlanetScene) gets a straight
     // CONTINUE path — SPACE jumps to the farm, N starts the tutorial anew.
     this.landed = false;
     try { this.landed = localStorage.getItem('sf_landed') === '1'; } catch {}
     this.input.keyboard.on('keydown', (e) => {
+      if (e.repeat) return;   // a held key is one press
+      if (e.key === 'Escape') { this.skipCrawl(); return; }
       // Browsers report the spacebar's `key` as ' ' (not 'Space'); check BOTH the
-      // key and code so SPACE advances/skips the crawl on every engine. Only
+      // key and code so SPACE advances the crawl on every engine. Only
       // 'a'/'A' (and the spacebar) advance — other letters are ignored.
       const isSpace = e.key === ' ' || e.key === 'Space' || e.code === 'Space';
       if (isSpace || e.key === 'a' || e.key === 'A') this.handleSpace();
       if (this.titleShown && this.landed && (e.key === 'n' || e.key === 'N')) this.startNewRun();
     });
-    this.input.on('pointerdown', () => this.handleSpace());
+    // a tap acts on release, so holding can mean skip instead
+    let holdTimer = null, held = false;
+    this.input.on('pointerdown', () => {
+      held = false;
+      if (holdTimer) holdTimer.remove();
+      holdTimer = this.titleShown ? null : this.time.delayedCall(LONG_PRESS_MS, () => { held = true; this.skipCrawl(); });
+    });
+    this.input.on('pointerup', () => {
+      if (holdTimer) { holdTimer.remove(); holdTimer = null; }
+      if (!held) this.handleSpace();
+      held = false;
+    });
 
-    this.nextLine();
+    this.startPage();
 
     // ── Audio: boot BGM + SFX on first input (autoplay policy) ──
     this.audio = new AudioSystem(this);
@@ -243,11 +280,27 @@ class IntroScene extends Phaser.Scene {
       this.scene.start('SpaceshipScene');
       return;
     }
-    // skip the crawl → go straight to title
-    if (this.line < INTRO_TEXT.length) {
-      this.line = INTRO_TEXT.length;
-      this.showTitle();
-    }
+    // SF118: first press completes the page being typed, the next one turns it
+    if (this.charIndex < this.pages[this.page].length) this._finishPage();
+    else this.nextPage();
+  }
+
+  // ESC / long-press → straight to the title card
+  skipCrawl() {
+    if (this.titleShown) return;
+    this._stopCrawl();
+    this.showTitle();
+  }
+
+  // SF118 — cover the live canvas (its size changes with the window) at the SMALLEST point of the push-in.
+  _coverArt(img, push, duration) {
+    const w = this.scale?.width || this.game.config.width, h = this.scale?.height || this.game.config.height;
+    const src = img.texture.getSourceImage(), imgW = src.width, imgH = src.height;
+    const cover = Math.max(w / imgW, h / imgH) * 1.01;   // 1% spare hides edge rounding
+    this.tweens.killTweensOf(img);
+    img.setPosition(w / 2, h / 2).setScale(cover);
+    if (reducedMotion()) return;
+    this.tweens.add({ targets: img, scale: cover * push, duration, ease: 'Sine.easeInOut', yoyo: true, repeat: -1 });
   }
 
   // Touch A button → same as SPACE (advance crawl / begin)
@@ -263,37 +316,41 @@ class IntroScene extends Phaser.Scene {
 
   _renderCrawl() {
     if (this.titleShown || !this.textObject) return;   // crawl is gone (skipped/faded) — never touch it
-    // Completed lines scroll through the window; the line being typed lives
-    // ONLY as currentLine (not yet in shownLines), so it never renders twice.
-    const comp = this.shownLines.slice(-(this.crawlWindow - 1));
-    const lines = this.currentLine ? [...comp, this.currentLine] : comp;
-    this.textObject.setText(lines.join('\n'));
+    this.textObject.setText(this.pages[this.page].slice(0, this.charIndex));
   }
 
-  nextLine() {
-    if (this.line >= INTRO_TEXT.length) { this.showTitle(); return; }
-    if (this.titleShown) return;            // crawl was skipped mid-roll
-    this.currentLine = '';
+  _stopCrawl() {
+    if (this._crawlTimer) { this._crawlTimer.remove(); this._crawlTimer = null; }
+  }
+
+  startPage() {
     this.charIndex = 0;
-    const full = INTRO_TEXT[this.line];
-    this.line++;
     this._renderCrawl();
-    this.typeNext(full);
+    this.typeNext();
   }
 
-  typeNext(full) {
+  typeNext() {
     if (this.titleShown) return;            // skip happened mid-type — stop cleanly
-    if (this.charIndex >= full.length) {
-      this.shownLines.push(full);           // line finished → it enters the scroll window
-      this.currentLine = '';
-      this._renderCrawl();
-      this.time.delayedCall(1200, () => this.nextLine());
-      return;
-    }
-    this.currentLine += full[this.charIndex];
+    if (this.charIndex >= this.pages[this.page].length) { this._finishPage(); return; }
     this.charIndex++;
     this._renderCrawl();
-    this.time.delayedCall(40, () => this.typeNext(full));
+    this._crawlTimer = this.time.delayedCall(40, () => this.typeNext());
+  }
+
+  // show the whole page, then turn it after a pause unless the player does first
+  _finishPage() {
+    this._stopCrawl();
+    this.charIndex = this.pages[this.page].length;
+    this._renderCrawl();
+    this._crawlTimer = this.time.delayedCall(PAGE_HOLD_MS, () => this.nextPage());
+  }
+
+  nextPage() {
+    this._stopCrawl();
+    if (this.titleShown) return;
+    if (this.page >= this.pages.length - 1) { this.showTitle(); return; }
+    this.page++;
+    this.startPage();
   }
 
   showTitle() {
@@ -301,10 +358,10 @@ class IntroScene extends Phaser.Scene {
     this.titleShown = true;
     // fade out the crawl (text + panel), fade in the title card
     this.tweens.add({
-      targets: [this.textObject, this.crawlPanel],
+      targets: [this.textObject, this.crawlPanel, this.crawlHint],
       alpha: 0,
       duration: 600,
-      onComplete: () => { this.textObject.destroy(); this.crawlPanel.destroy(); this.crawlPanelRect = null; },
+      onComplete: () => { this.textObject.destroy(); this.crawlPanel.destroy(); this.crawlHint.destroy(); this.crawlPanelRect = null; },
     });
     // ART-05: the colony itself rises behind the title — cover-scaled, crisp
     // NEAREST pixels, with a soft dark band so the plate text stays readable.
@@ -312,13 +369,11 @@ class IntroScene extends Phaser.Scene {
       const { width, height } = this.game.config;
       const t = this.textures.get('art.title_keyart');
       t.setFilter(Phaser.Textures.FilterMode.NEAREST);
-      const src = t.getSourceImage();
-      const k = Math.max(width / src.width, height / src.height);
       this.keyArt = this.add.image(width / 2, height / 2, 'art.title_keyart')
-        .setScale(k).setAlpha(0).setDepth(-5);
-      this.tweens.add({ targets: this.keyArt, alpha: 1, duration: 1400, ease: 'Sine.easeOut' });
+        .setAlpha(0).setDepth(-5);
       // slow push-in so the frame breathes
-      this.tweens.add({ targets: this.keyArt, scale: k * 1.06, duration: 24000, ease: 'Sine.easeInOut', yoyo: true, repeat: -1 });
+      this._coverArt(this.keyArt, 1.06, 24000);
+      this.tweens.add({ targets: this.keyArt, alpha: 1, duration: 1400, ease: 'Sine.easeOut' });
       // the painting IS the colony now: drop the sticker house + orbit ring and
       // seat the plate in the lower third so the dome and gas giant stay clear
       [this.houseImg, this.houseGlow, this.titleOrbit].forEach((o) => o && o.setVisible(false));
@@ -449,4 +504,4 @@ class IntroScene extends Phaser.Scene {
   }
 }
 
-export { IntroScene };
+export { IntroScene, crawlPages };
