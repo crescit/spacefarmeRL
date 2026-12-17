@@ -1049,6 +1049,10 @@ class PlanetScene extends Phaser.Scene {
 
     this.touchCtrl = new TouchControls(this);
     this.touchCtrl.build();
+    // SF116 — releasing SPACE/E re-arms interact (see _interactPressed)
+    this._interactLatch = false;
+    this.input.keyboard.on('keyup-SPACE', () => { this._interactLatch = false; });
+    this.input.keyboard.on('keyup-E', () => { this._interactLatch = false; });
 
     // ── audio (2000s JRPG) ──
     this.audio = new AudioSystem(this);
@@ -3170,6 +3174,18 @@ rations, and your name on the manifest.
   moveDir(dir) { this.touchDir = dir; }
   stopMove() { this.touchDir = null; }
 
+  // ── SF116 — one press, one action ──
+  // Closing a dialogue or panel latches the interact keys until SPACE/E is released, so the press that closed
+  // it can never also act on whatever the player is standing next to. Gifts (G) and menu keys are unaffected.
+  _latchInteract() { this._interactLatch = true; }
+
+  // true on a fresh SPACE/E press; a latched press is read (so it cannot fire later) and dropped
+  _interactPressed() {
+    if (this._interactLatch && !this.spaceKey.isDown && !this.eKey.isDown) this._interactLatch = false;
+    const space = Phaser.Input.Keyboard.JustDown(this.spaceKey), e = Phaser.Input.Keyboard.JustDown(this.eKey);
+    return (space || e) && !this._interactLatch;
+  }
+
   // unified action path — the touchbar A-button mirrors SPACE/E on desktop:
   // advance/close dialogue and cutscenes, dismiss panels, or interact with the
   // world. Sharing one method keeps mobile and keyboard play identical.
@@ -3690,7 +3706,7 @@ rations, and your name on the manifest.
       if (this.intShadow) this.intShadow.setPosition(this.intPlayer.x, this.intPlayer.y + 14);
 
       // interact inside: route to the room's interaction points
-      if (Phaser.Input.Keyboard.JustDown(this.spaceKey) || Phaser.Input.Keyboard.JustDown(this.eKey)) {
+      if (this._interactPressed()) {
         const pts = this.intPoints || [];
         for (const pt of pts) {
           if (Math.hypot(this.intPlayer.x - pt.x, this.intPlayer.y - pt.y) < 60) {
@@ -3752,7 +3768,7 @@ rations, and your name on the manifest.
     // ── interact ── SPACE/E route through the SAME action path the touch-bar A
     //    button uses, so an equipped rod/pickaxe/hoe/can drives its craft exactly
     //    like on mobile (one code path for both inputs).
-    if (Phaser.Input.Keyboard.JustDown(this.spaceKey) || Phaser.Input.Keyboard.JustDown(this.eKey)) {
+    if (this._interactPressed()) {
       this._pressAction();
     }
     // M opens the Colony Hub — the one menu both inputs share (touch bar:
@@ -5540,6 +5556,7 @@ rations, and your name on the manifest.
     const wasOpen = this._panelsOpen();   // SF102 — only click when something closes
     // SF108 — the reeling panel closes with everything else (the catch stands).
     if (this._fishing) this._closeFishingPanel(this._fishing.state.done === 'escaped');
+    if (wasOpen) this._latchInteract();   // SF116
     if (this.dialog) { this.dialog.hide(); this._clearPortraitMood(); }
     if (this.paintedBust) { this.paintedBust.setVisible(false); this.paintedBustFrame.setVisible(false); }
     this._diaFace = 0;   // [SF46] reaction face ends with the line   // hides + resets dialogue box/scroll/collapse

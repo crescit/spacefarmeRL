@@ -72,6 +72,7 @@ const offline = [
   'tests/verify_walk_smoke_wired.mjs',
   'tests/verify_farm_coords.mjs',
   'tests/verify_pack_input.mjs',
+  'tests/verify_one_press.mjs',
 ];
 const live = [
   'tests/verify_cooking_wire.mjs',

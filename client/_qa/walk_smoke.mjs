@@ -271,6 +271,19 @@ st = await shipState();
 check('planter: SPACE with the hoe tills it', st.planters.includes('tilled'), JSON.stringify(st.planters));
 await closeDialogs(SHIP);
 
+// SF116 — the bunk (22,4): SPACE sleeps, the SPACE that closes the dawn line must not sleep again
+if (!await walkPath(SHIP, [[1008, 464], [1280, 464], [1280, 144], [704, 144]], 'bunk')) await done();
+const day0 = await evl(`${S}.dayCount`);
+await keyUntil('Space', `${S}.dayCount > ${day0}`, 1);
+for (let i = 0; i < 40 && await evl(`${S}._sleeping || !${S}.dialog.visible`) !== false; i++) await sleep(200);
+const day1 = await evl(`${S}.dayCount`);
+await key('Space', 300);
+const dawnClosed = await evl(`!${S}.dialog.visible`);
+await sleep(2500);   // a second sleep would fade out and advance the day by now
+const day2 = await evl(`${S}.dayCount`);
+check('bunk: sleep + close advances the day exactly once', day1 === day0 + 1 && day2 === day1 && dawnClosed === true,
+  `day ${day0} → ${day1} → ${day2}, dawn line closed ${dawnClosed}`);
+
 // ═══ 3. planet: the same transition the airlock uses, then real steps ═══
 const landed = await evl(`(() => { const s = ${SCENE(SHIP)}; if (!s.landOnPlanet) return 'no landOnPlanet'; s.landOnPlanet(); return 'ok'; })()`);
 check('landOnPlanet() available', landed === 'ok', String(landed && landed.__ex || landed));
@@ -352,5 +365,28 @@ await drag(await packPoint('slot(0)'), await packPoint('pin(0)'));
 const pins = await evl(`${P}._hotbarPins`);
 check('pack: dropping slot 1 on pin cell 6 pins it', Array.isArray(pins) && pins.includes(first), `${first} → ${JSON.stringify(pins)}`);
 await keyUntil('Escape', `!${P}.showingBackpack`);
+
+// ═══ 6. SF116: talk, close — the closing press must not start a second talk ═══
+// NPCs wander, so chase the nearest one the way a player does until the prompt offers the talk.
+const talkTo = () => evl(`(() => { const s = ${P}; const t = s._resolveInteractTarget(); const p = s.playerSpr;
+  const near = Object.values(s.npcBrains || {}).map(b => ({ id: b.id, x: b.x, y: b.y, d: Math.hypot(b.x - p.x, b.y - p.y) })).sort((a, b) => a.d - b.d)[0];
+  return { kind: t && t.kind, label: t && t.label, near }; })()`);
+let talk = await talkTo();
+for (let i = 0; i < 25 && !/^talk/i.test(talk.label || ''); i++) {
+  const p = await pos(PLANET); const dx = talk.near.x - p[0], dy = talk.near.y - p[1];
+  const ms = (d) => Math.max(frameMs * 1.5, Math.min(900, Math.abs(d) / 4 * frameMs * 0.8));
+  if (Math.abs(dx) > 24) await hold(dx > 0 ? 'KeyD' : 'KeyA', ms(dx));
+  if (Math.abs(dy) > 24) await hold(dy > 0 ? 'KeyS' : 'KeyW', ms(dy));
+  talk = await talkTo();
+}
+if (check('planet: walked up to an NPC', /^talk/i.test(talk.label || ''), JSON.stringify(talk))) {
+  await evl(`(() => { const s = ${P}; s.__talks = 0; const f = s.startNPCDialogue; s.startNPCDialogue = function (n) { this.__talks++; return f.call(this, n); }; })()`);
+  await key('Space', 300);
+  const opened = await evl(`${P}.inDialogue`);
+  await closeDialogs(PLANET);
+  await sleep(800);
+  const end = await evl(`({ open: ${P}.inDialogue, talks: ${P}.__talks })`);
+  check('planet: talk + close starts exactly one talk', opened === true && end.open === false && end.talks === 1, JSON.stringify({ opened, ...end }));
+}
 
 await done();

@@ -469,6 +469,10 @@ class SpaceshipScene extends Phaser.Scene {
       D: this.input.keyboard.addKey('D'),
     };
     this.spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
+    // SF116 — releasing SPACE/E re-arms interact (see _interactPressed)
+    this._interactLatch = false;
+    this.input.keyboard.on('keyup-SPACE', () => { this._interactLatch = false; });
+    this.input.keyboard.on('keyup-E', () => { this._interactLatch = false; });
     this.eKey = this.input.keyboard.addKey('E');
     this.mKey = this.input.keyboard.addKey('M');
     this.escKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
@@ -593,10 +597,9 @@ class SpaceshipScene extends Phaser.Scene {
     }
 
     // ── Interact / dialogue advance (shared with the touchbar A-button) ──
-    // SPACE acts first on whatever you're next to; otherwise it dismisses an
-    // open dialogue; otherwise it coaches you to walk closer. The action never
-    // gets swallowed by an open dialogue box.
-    if (Phaser.Input.Keyboard.JustDown(this.spaceKey) || Phaser.Input.Keyboard.JustDown(this.eKey)) {
+    // SF116: an open dialogue takes the press first; otherwise SPACE acts on whatever you're next to;
+    // otherwise it coaches you to walk closer.
+    if (this._interactPressed()) {
       this._pressAction();
     }
 
@@ -777,22 +780,35 @@ class SpaceshipScene extends Phaser.Scene {
     }
   }
 
+  // ── SF116 — one press, one action ──
+  // Closing a dialogue or panel latches the interact keys until SPACE/E is released, so the press that closed
+  // it can never also act on whatever the player is standing next to. Gifts (G) and menu keys are unaffected.
+  _latchInteract() { this._interactLatch = true; }
+
+  // true on a fresh SPACE/E press; a latched press is read (so it cannot fire later) and dropped
+  _interactPressed() {
+    if (this._interactLatch && !this.spaceKey.isDown && !this.eKey.isDown) this._interactLatch = false;
+    const space = Phaser.Input.Keyboard.JustDown(this.spaceKey), e = Phaser.Input.Keyboard.JustDown(this.eKey);
+    return (space || e) && !this._interactLatch;
+  }
+
   // one shared action path for SPACE/E (desktop) and the touchbar A-button
-  // (mobile): act on a nearby thing first, else dismiss dialogue, else coach.
+  // (mobile): dismiss an open dialogue, else act on a nearby thing, else coach.
   // The hub/backpack are first-class panels here too (same as the planet).
   _pressAction() {
     if (this.showingHub && this.hub) { this.hub.confirm(this.hub.sel); return; }
     if (this.showingBackpack) { this.closeAllPanels(); return; }
-    if (this._nearInteractable()) {
-      this.handleInteract();
-    } else if (this.dialog.visible) {
+    if (this.dialog.visible) {
       this.dismissDialogue();
+    } else if (this._nearInteractable()) {
+      this.handleInteract();
     } else {
       this._cueStandCloser();
     }
   }
 
   closeAllPanels() {
+    this._latchInteract();   // SF116
     if (this.backpackPanel) this.backpackPanel.setVisible(false);
     if (this.hub) this.hub.close();
     this.showingBackpack = false;
@@ -1286,6 +1302,7 @@ class SpaceshipScene extends Phaser.Scene {
   }
 
   dismissDialogue() {
+    this._latchInteract();   // SF116
     if (this.dialogueTimer) { this.dialogueTimer.remove(); this.dialogueTimer = null; }
     if (this.dialog) this.dialog.hide();
     if (this.coraBust) this.coraBust.setVisible(false);
