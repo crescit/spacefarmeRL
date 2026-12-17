@@ -68,6 +68,7 @@ const offline = [
   'tests/verify_fishing_wired.mjs',
   'tests/verify_footstep_tile.mjs',
   'tests/verify_ship_reachable.mjs',
+  'tests/verify_ship_layout.mjs',
   'tests/verify_walk_smoke_wired.mjs',
 ];
 const live = [

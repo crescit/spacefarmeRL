@@ -8,6 +8,7 @@ import { ColonyHub } from '../systems/ColonyHub.js';
 import { DialoguePanel } from '../systems/DialoguePanel.js';
 import { preloadPainted, paintedPortrait } from '../systems/PaintedArt.js';
 import { AudioSystem } from '../systems/AudioSystem.js';
+import { reducedMotion } from '../systems/Motion.js';
 
 const TILE_SIZE = 32;  // painterly colony scale (matches world)
 const MAP_W = 60;
@@ -79,6 +80,15 @@ import { tex, resolveKey } from '../systems/AssetTheme.js';
 // _refreshTracker() both lay it out (SF04 left it create()-local → ReferenceError
 // on the first setObjective, killing the ship scene).
 const TRACK_W = 246;
+
+// ── Text-layout constants (SF119): shared by the HUD strip, the droid cue
+//    bubble and the toast so every label clamps inside the canvas and wraps
+//    instead of bleeding past the edges. CUE_WRAP is the hard wrap width the
+//    layout gate checks; the 16-px clamp keeps text off the very screen edge. ──
+const HUD_MARGIN = 16;       // side margin the stats strip and cue keep
+const CUE_MARGIN = 16;       // clamp margin for the floating droid cue
+const CUE_WRAP = 640;        // max pixel width the cue bubble wraps at
+const TOAST_WRAP = 720;      // toast lines wrap (top-center, under the tracker)
 
 const TILE_TYPES = {
   0: { tex: () => tex('ship.floor'), color: 0xdcc090 },
@@ -193,6 +203,7 @@ class SpaceshipScene extends Phaser.Scene {
     // ── Tilemap with pixel-art sprites ──
     this.mapData = [...SHIP_MAP];
     this.tileSprites = [];
+    this.planterRims = new Map();   // planter index → teal rim tile (SF119)
     for (let y = 0; y < MAP_H; y++) {
       for (let x = 0; x < MAP_W; x++) {
         const idx = y * MAP_W + x;
@@ -206,6 +217,17 @@ class SpaceshipScene extends Phaser.Scene {
         );
         spr.tileVal = val;
         this.tileSprites.push(spr);
+        // SF119: the 4 tutorial planters are built on a bed of real soil with
+        // a teal colony rim — they were invisible before (plain deck floor
+        // under val-4 tiles) until you tilled them.
+        if (val === 4) {
+          const rim = this.add.rectangle(
+            x * TILE_SIZE + TILE_SIZE / 2,
+            y * TILE_SIZE + TILE_SIZE / 2,
+            TILE_SIZE, TILE_SIZE, 0x39c5bb, 0
+          ).setStrokeStyle(1.5, 0x67e1cd, 0.9).setDepth(5).setName(`planter-rim-${idx}`);
+          this.planterRims.set(idx, rim);
+        }
       }
     }
 
@@ -299,15 +321,21 @@ class SpaceshipScene extends Phaser.Scene {
     for (const p of POI_SPECS) this.poiBadges.push(this._buildPOIBadge(p));
 
     // ── "GO HERE" objective marker + off-screen compass arrow ──
+    // SF119 layout: the marker hangs ABOVE its target so the plate + sub text
+    // of the POI badge stay readable — the label never paints over the badge.
+    // The arrow tip points down at the badge top (badge.plate top edge sits
+    // 26 px above the tile), and the stem fills that gap with a teal guide
+    // line, so the marker and the badge read as one signpost, not a pile.
     this.objMarker = this.add.container(0, 0);
-    this.objMarker.add(this.add.text(0, 0, '▼', {
-      fontFamily: 'system-ui, sans-serif', fontSize: '16px', fontStyle: 'bold',
-      color: '#ffd74a', stroke: '#000', strokeThickness: 3,
-    }).setOrigin(0.5));
-    this.objMarker.add(this.add.text(0, 17, 'GO HERE', {
+    this.objMarker.add(this.add.rectangle(0, 14, 2, 22, 0x67e1cd, 0.85).setOrigin(0.5, 1));  // teal stem: tip (y≈-8) down to the badge top (y=36)
+    this.objMarker.add(this.add.text(0, 0, 'GO HERE', {
       fontFamily: 'system-ui, sans-serif', fontSize: '10px', fontStyle: 'bold',
       color: '#ffe9a0', stroke: '#000', strokeThickness: 3,
-    }).setOrigin(0.5));
+    }).setOrigin(0.5));                       // list[1]: the flash hint text
+    this.objMarker.add(this.add.text(0, -30, '▼', {
+      fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontStyle: 'bold',
+      color: '#ffd74a', stroke: '#000', strokeThickness: 3,
+    }).setOrigin(0.5, 1));                    // arrow tip points at the badge top
     this.objMarker.setDepth(230).setVisible(false);
     this._markerBaseY = 0;
     this.edgeArrow = this.add.graphics().setScrollFactor(0).setDepth(990);
@@ -324,9 +352,13 @@ class SpaceshipScene extends Phaser.Scene {
     } });
 
     // ── HUD (fixed to screen) ──
+    // SF119 layout: the stats strip spans the full canvas width (the camera
+    // view clamps inside the map, so the HUD plate uses the canvas size, not
+    // the camera worldView — the worldView is a 1188-px window on the map).
     this.hudBg = this.add.rectangle(width / 2, height - 20, width, 40, 0x16181f, 0.8).setScrollFactor(0);
-    this.hudText = this.add.text(10, height - 32, '', {
+    this.hudText = this.add.text(HUD_MARGIN, height - 32, '', {
       fontFamily: "system-ui, 'Segoe UI', 'Trebuchet MS', sans-serif", fontSize: '11px', color: '#ffe3a8',
+      wordWrap: { enable: true, width: width - HUD_MARGIN * 2 },
     }).setScrollFactor(0);
 
     // ── Persistent tutorial tracker — top-left checklist + descent-fuel bar ──
@@ -359,6 +391,12 @@ class SpaceshipScene extends Phaser.Scene {
       width: Math.round(width * 0.7), height: Math.round(height * 0.2),
       fontSize: '14px',
     });
+    // ART-06: C.O.R.A.'s painted bust stands ON the box's top-left corner (the
+    // panel's float mode put her mid-air above the frame; the corner brace
+    // keeps her inside the box's silhouette instead). The panel still hides
+    // her on hide/collapse — this scene just drives the brace alongside her.
+    this._coraCornerPlate = this.add.rectangle(0, 0, 36, 26, 0x141426, 1)
+      .setStrokeStyle(2, 0x39c5bb).setDepth(997).setScrollFactor(0).setVisible(false);
     // alias for any legacy refs
     this.dialogueBox = this.dialog.box;
     this.dialogueText = this.dialog.text;
@@ -634,10 +672,10 @@ class SpaceshipScene extends Phaser.Scene {
       const spr = this.tileSprites[i];
       const val = this.mapData[i];
       const tileInfo = TILE_TYPES[val] || TILE_TYPES[0];
-      // deck plates choose their seam variant by tile coordinate; planters
-      // (val 4) keep the plain deck base below the crop sprites
+      // deck plates choose their seam variant by tile coordinate; planter
+      // tiles (val 4) read as a soil bed (same farm ground the planet works)
       let texKey = val === 0 ? deckVariant(i % MAP_W, Math.floor(i / MAP_W)) : tileInfo.tex();
-      if (val === 4) texKey = tex('ship.floor');
+      if (val === 4) texKey = tex('farm.empty');
       spr.setTexture(texKey);
     }
 
@@ -647,6 +685,11 @@ class SpaceshipScene extends Phaser.Scene {
       const spr = this.tileSprites[idx];
       if (!spr) continue;
       spr.setTexture((FARM_TEX[p.state] || FARM_TEX.soil)());
+      // SF119: the teal rim reads only while the bed is bare soil — once the
+      // hoe breaks the crust (tilled/seeded/growing/mature) the rim fades so
+      // the worked tile shows the farm texture plainly.
+      const rim = this.planterRims && this.planterRims.get(idx);
+      if (rim) rim.setAlpha(p.state === 'empty' ? 1 : 0);
       // sway the living crop — growing/mature plants breathe
       const baseY = p.y * TILE_SIZE + TILE_SIZE / 2;
       const sway = (p.state === 'growing' || p.state === 'mature') ? Math.sin(time * 0.004 + p.x * 0.7) * 1.6 : 0;
@@ -900,14 +943,34 @@ class SpaceshipScene extends Phaser.Scene {
     this.tweens.add({ targets: this.toolSpr, angle: 0, duration: 130, ease: 'Back.easeOut' });
   }
 
+  // ── SF119 text layout: keep a floating label on the canvas ──
+  // Clamps (x, y) for an origin-(0.5, 1) label so the bubble never bleeds past
+  // the screen edges, wrapping at 640 px so long lines break instead of
+  // running off the right side. Reduced motion skips the tween entirely.
+  _clampCue(text) {
+    const w = this.game.config.width, h = this.game.config.height;
+    this.droidCue.setText(text);
+    this.droidCue.setWordWrapWidth(CUE_WRAP);
+    const halfW = this.droidCue.width / 2;
+    const cx = this.droidCue.x, top = this.droidCue.y;
+    return [
+      Phaser.Math.Clamp(cx, CUE_MARGIN + halfW, w - CUE_MARGIN - halfW),
+      Phaser.Math.Clamp(top, 12 + this.droidCue.height, h - 48),
+    ];
+  }
+
   // one-shot droid hint bubble that fades (does not clobber the guidance marker)
   _cueText(msg) {
-    this.droidCue.setText(msg).setPosition(this.playerSpr.x + 4, this.playerSpr.y - 40).setVisible(true);
+    // SF119 layout: the bubble wraps at 640 px and clamps inside the canvas
+    // with a 16-px margin — it used to bleed off the right edge of the screen.
+    const [cx, cy] = this._clampCue(msg);
+    this.droidCue.setPosition(cx, cy).setVisible(true);
     this.droidCue.alpha = 1;
     const cue = this.droidCue;
     this.time.delayedCall(3600, () => {
       if (this.droidCue && this.droidCue === cue) {
-        this.tweens.add({ targets: this.droidCue, alpha: 0, duration: 300, onComplete: () => this.droidCue.setVisible(false) });
+        if (reducedMotion()) this.droidCue.setVisible(false);
+        else this.tweens.add({ targets: this.droidCue, alpha: 0, duration: 300, onComplete: () => this.droidCue.setVisible(false) });
       }
     });
   }
@@ -921,10 +984,23 @@ class SpaceshipScene extends Phaser.Scene {
     if (!this.droid) return;
     const tx = wx * TILE_SIZE, ty = wy * TILE_SIZE;
     this.droidY0 = ty;
-    this.tweens.add({ targets: this.droid, x: tx, y: ty, duration: 900, ease: 'Sine.inOut' });
-    this.droidCue.setText(msg).setPosition(tx, ty - 42).setVisible(true);
+    if (!reducedMotion()) this.tweens.add({ targets: this.droid, x: tx, y: ty, duration: 900, ease: 'Sine.inOut' });
+    else this.droid.setPosition(tx, ty);
+    // SF119 layout: same clamp/wrap as _cueText so the objective hint stays
+    // on the canvas too.
+    this.droidCue.setText(msg);
+    this.droidCue.setWordWrapWidth(CUE_WRAP);
+    const [cx, cy] = [
+      Phaser.Math.Clamp(this.droidCue.x, CUE_MARGIN + this.droidCue.width / 2, this.game.config.width - CUE_MARGIN - this.droidCue.width / 2),
+      Phaser.Math.Clamp(ty - 42, 12 + this.droidCue.height, this.game.config.height - 48),
+    ];
+    this.droidCue.setPosition(cx, cy).setVisible(true);
     this.droidCue.alpha = 1;
-    this.time.delayedCall(6500, () => { if (this.droidCue) this.tweens.add({ targets: this.droidCue, alpha: 0, duration: 300, onComplete: () => this.droidCue.setVisible(false) }); });
+    this.time.delayedCall(6500, () => {
+      if (!this.droidCue) return;
+      if (reducedMotion()) this.droidCue.setVisible(false);
+      else this.tweens.add({ targets: this.droidCue, alpha: 0, duration: 300, onComplete: () => this.droidCue.setVisible(false) });
+    });
   }
   // curt — dismiss the droid's bubble early
   clearDroidCue() { if (this.droidCue) { this.droidCue.setVisible(false); this.droidCue.alpha = 1; } }
@@ -942,7 +1018,8 @@ class SpaceshipScene extends Phaser.Scene {
   _moveMarkerTo(x, y) {
     if (!this.objMarker) return;
     this._markerBaseY = y * TILE_SIZE;
-    this.tweens.add({ targets: this.objMarker, x: x * TILE_SIZE, duration: 500, ease: 'Sine.out' });
+    if (!reducedMotion()) this.tweens.add({ targets: this.objMarker, x: x * TILE_SIZE, duration: 500, ease: 'Sine.out' });
+    else this.objMarker.setPosition(x * TILE_SIZE, this._markerBaseY);
     this.objMarker.setVisible(true);
   }
 
@@ -969,8 +1046,13 @@ class SpaceshipScene extends Phaser.Scene {
 
     const wx = this.objective.x * TILE_SIZE;
     const wyBase = this.objective.y * TILE_SIZE;
-    // gentle bob above the objective + SPACE hint once you're close enough
-    this.objMarker.y = wyBase - 20 + Math.sin(time * 0.005) * 5;
+    // gentle bob above the objective + SPACE hint once you're close enough.
+    // SF119 layout: the marker hangs its 40 px stack ABOVE the target tile
+    // (stack spans y = -32 … +36 at wyBase - 20), so the 'GO HERE' label and
+    // the arrow never paint over the POI badge plate that lives 26 px above
+    // the same tile. Reduced motion holds the stack still instead of bobbing.
+    const bob = reducedMotion() ? 0 : Math.sin(time * 0.005) * 5;
+    this.objMarker.y = wyBase - 44 + bob;
     const near = this.dist(this.playerSpr.x / TILE_SIZE, this.playerSpr.y / TILE_SIZE, this.objective.x, this.objective.y) < INTERACT_RANGE;
     const hint = (near && Math.floor(time / 320) % 2 === 0) ? 'PRESS SPACE' : 'GO HERE';
     if (this.objMarker.list[1]) this.objMarker.list[1].setText(hint);
@@ -1033,6 +1115,8 @@ class SpaceshipScene extends Phaser.Scene {
     const trackH = Math.round(fuelY - 12 + 11 + 10);
     this.trackerBg.setPosition(12 + TRACK_W / 2, 12 + trackH / 2);
     this.trackerBg.setSize(TRACK_W, trackH);
+    // SF119: keep the panel's bottom edge on record — toasts park below it.
+    this.trackerBottom = 12 + trackH;
     const frac = Math.min(1, this.credits / 500);
     this.fuelFill.setDisplaySize(Math.max(2, frac * this.fuelW), 9);
     this.fuelLabel.setText(`${Math.min(500, Math.floor(this.credits))} / 500 cr`);
@@ -1157,15 +1241,25 @@ class SpaceshipScene extends Phaser.Scene {
   }
 
   // ── Non-blocking toast (ported from PlanetScene.showToast, amber ship accent) ──
+  // SF119 layout: toasts park top-CENTER, just below the tutorial tracker's
+  // bottom edge — they used to sit at y=44 where the panel paints the credit
+  // counter and 'Reach 500 cr & descend' right under them. Wraps at 720 px so
+  // the harvest/mining lines never bleed off the canvas.
   showToast(msg) {
     const { width } = this.game.config;
-    const toast = this.add.text(width / 2, 44, msg, {
+    const y = Math.max(52, (this.trackerBottom || 52) + 10);
+    const toast = this.add.text(width / 2, y, msg, {
       fontFamily: "system-ui, 'Segoe UI', 'Trebuchet MS', sans-serif", fontSize: '11px', color: '#f7d698',
       backgroundColor: '#070714cc', padding: { x: 10, y: 6 },
       stroke: '#000', strokeThickness: 2,
+      wordWrap: { enable: true, width: TOAST_WRAP },
     }).setOrigin(0.5).setDepth(1100);
+    if (reducedMotion()) {
+      this.time.delayedCall(2700, () => toast.destroy());
+      return;
+    }
     this.tweens.add({
-      targets: toast, alpha: 0, y: 24, duration: 900, delay: 1800,
+      targets: toast, alpha: 0, y: y - 20, duration: 900, delay: 1800,
       onComplete: () => toast.destroy(),
     });
   }
@@ -1173,12 +1267,18 @@ class SpaceshipScene extends Phaser.Scene {
   showDialogue(lines, footer = 'Press SPACE to continue') {
     const text = Array.isArray(lines) ? lines.join('\n') : lines;
     this.dialog.setText(text, { footer });
-    // ART-06: C.O.R.A.'s painted bust stands on the tutorial box's top-left edge
+    // ART-06 (SF119 layout): C.O.R.A.'s painted bust stands ON the dialogue
+    // box's top-left corner — origin (0.5, 1) with her feet planted at the
+    // frame's top edge, half-inside the panel silhouette. Previously the bust
+    // floated detached above the box (y = box top only, x inside the box).
     const coraKey = paintedPortrait(this, 'cora');
     if (coraKey && this.dialog.box) {
       const b = this.dialog.box, size = Math.round(Math.min(150, this.game.config.height * 0.22));
       if (!this.coraBust) this.coraBust = this.add.image(0, 0, coraKey).setOrigin(0.5, 1).setScrollFactor(0).setDepth(998);
-      this.coraBust.setPosition(b.x - b.width / 2 + size / 2 + 12, b.y - b.height / 2 + 2).setDisplaySize(size, size).setVisible(true);
+      this.coraBust.setPosition(b.x - b.width / 2, b.y - b.height / 2).setDisplaySize(size, size).setVisible(true);
+      if (this._coraCornerPlate) {
+        this._coraCornerPlate.setPosition(b.x - b.width / 2 + 18, b.y - b.height / 2 + 2).setVisible(true);
+      }
     }
 
     if (this.dialogueTimer) this.dialogueTimer.remove();
@@ -1189,6 +1289,7 @@ class SpaceshipScene extends Phaser.Scene {
     if (this.dialogueTimer) { this.dialogueTimer.remove(); this.dialogueTimer = null; }
     if (this.dialog) this.dialog.hide();
     if (this.coraBust) this.coraBust.setVisible(false);
+    if (this._coraCornerPlate) this._coraCornerPlate.setVisible(false);
   }
 
   // ── Go to bed (Harvest Moon-style sleep to end the day) ──
