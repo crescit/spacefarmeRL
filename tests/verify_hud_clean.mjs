@@ -32,10 +32,10 @@ check('old strip re-hidden in closeAllPanels',
 // 2. Vertical stamina bar: slate track just right of the hotbar, screen-fixed.
 check('vertical stamina track exists (staminaTrack)',
   hudBody.includes('this.staminaTrack = this.add.rectangle('));
-check('vertical stamina fill exists, anchored to the track bottom (origin 0.5,1)',
-  /this\.staminaFill = this\.add\.rectangle\([\s\S]*?\.setOrigin\(0\.5, 1\)/.test(hudBody));
-check("'E' label above the stamina bar",
-  /this\.staminaLabel = this\.add\.text\([\s\S]*?'E'/.test(hudBody));
+check('vertical stamina fill exists, hung from its top edge (origin 0.5,0 — SF121)',
+  /this\.staminaFill = this\.add\.rectangle\([^\n]*\n\s*\.setOrigin\(0\.5, 0\)/.test(hudBody));
+check('lightning glyph above the stamina bar (SF121; was an E)',
+  /this\.staminaLabel = this\.add\.text\([^\n]*'⚡'/.test(hudBody));
 check('stamina bar registered screen-fixed (screenFix)',
   ['screenFix.push(this.staminaTrack)', 'screenFix.push(this.staminaFill)',
    'screenFix.push(this.staminaLabel)', 'screenFix.push(this.staminaText)']

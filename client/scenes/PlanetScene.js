@@ -1008,7 +1008,7 @@ class PlanetScene extends Phaser.Scene {
     this._fishHintTxt = hintTxt;
     this.fishHint.add([hintBg, hintTxt]);
     // widen the hint pill so the longer labels fit
-    hintBg.width = 250;
+    hintBg.setSize(250, 24);
     this.fishHint.setVisible(false);
     // the deep drop — a second fishing spot (rare/night fish) at the pond's far shore
     this.deepDrop = this.add.graphics().setDepth(94);
@@ -1195,10 +1195,11 @@ class PlanetScene extends Phaser.Scene {
     bodyTxt.setX(-w / 2 + keyTxt.width + 6);
     plate.setSize(w + 20, 22);
     this.interactPrompt.setVisible(true);
-    this.interactPrompt.setPosition(target.x, target.y);
+    this.interactPrompt.setPosition(target.x + this.worldX, target.y + this.worldY);   // SF121 — the map sits at an offset
   }
 
   buildHUD(width, height) {
+    this._hudHidden = false;   // SF121 — a restarted scene builds its HUD visible
     const f = { fontFamily: "system-ui, 'Segoe UI', 'Trebuchet MS', sans-serif", fontSize: '12px', fontStyle: 'bold' };
     const y = height - 48;
     // Screen-fixed (scrollFactor 0): the HUD is viewport furniture. Without this
@@ -1225,20 +1226,23 @@ class PlanetScene extends Phaser.Scene {
       .forEach(o => o && o.setVisible(false));
     // ── SF103 — vertical stamina bar: 14x110 slate track just right of the
     //    hotbar, a fill growing from the bottom (teal, amber < 55%, red < 25%),
-    //    an 'E' label above it, and the number shown only under 25%. ──
+    //    a lightning glyph above it, and the number shown only under 25%. ──
     // Hotbar geometry lives below (hotY/slotW are declared with the hotbar
     // block); mirror the values here so the bar can be built before them.
     const hotbarY = height - 84;                 // = hotY below
     const hotbarSlotW = 46;                      // = slotW below
-    const barX = width / 2 + 5 * hotbarSlotW + 14;   // just right of the 10-slot hotbar
-    const barY = hotbarY;                        // same centreline as the slots
+    const barX = width / 2 + 5 * hotbarSlotW + 12;   // just right of the 10-slot hotbar
     const barH = 110, barW = 14;
+    const barY = hotbarY + 22 - 4 - barH / 2;    // SF121 — frame's bottom edge on the slots' bottom edge (slots are 44 px)
     const barTop = barY - barH / 2;
+    // SF121 — the same slate frame the slots wear, so the bar reads as part of the hotbar
+    this.staminaFrame = this.add.rectangle(barX, barY, barW + 8, barH + 8, 0x1a2836, 0.96)
+      .setStrokeStyle(1, 0x4e6072, 1).setDepth(1001); screenFix.push(this.staminaFrame);
     this.staminaTrack = this.add.rectangle(barX, barY, barW, barH, 0x0d2126, 0.94)
-      .setStrokeStyle(1, 0x6be7d0, 0.6).setOrigin(0.5, 0.5).setDepth(1001); screenFix.push(this.staminaTrack);
-    this.staminaFill = this.add.rectangle(barX, barY + barH / 2, barW, barH, 0x6be7d0, 1)
-      .setOrigin(0.5, 1).setDepth(1002); screenFix.push(this.staminaFill);
-    this.staminaLabel = this.add.text(barX, barTop - 9, 'E', {
+      .setOrigin(0.5, 0.5).setDepth(1001); screenFix.push(this.staminaTrack);
+    this.staminaFill = this.add.rectangle(barX, barTop, barW, barH, 0x6be7d0, 1)
+      .setOrigin(0.5, 0).setDepth(1002); screenFix.push(this.staminaFill);
+    this.staminaLabel = this.add.text(barX, barTop - 7, '⚡', {
       ...f, fontSize: '11px', color: '#6be7d0', stroke: '#061015', strokeThickness: 2,
     }).setOrigin(0.5, 1).setDepth(1002); screenFix.push(this.staminaLabel);
     this.staminaText = this.add.text(barX, barTop - 24, '', {
@@ -1249,21 +1253,21 @@ class PlanetScene extends Phaser.Scene {
     this.clockPanel = this.add.container(width - 108, 102).setDepth(1000).setScrollFactor(0);
     const clockPlate = this.add.image(0, 0, tex('ui.clock_plate'));
     // weather glyph next to the HUD date (B-612 B-612 forecast icon)
-    this.clockWeather = this.add.text(52, -20, '☀', {
+    this.clockWeather = this.add.text(62, -14, '☀', {
       ...f, fontSize: '13px', color: '#f3bd67', stroke: '#061015', strokeThickness: 2,
     }).setOrigin(0, 0.5); this.clockWeather.setScrollFactor(0);
-    this.clockDate = this.add.text(78, -20, dateLabel(this.dayCount || 1), {
+    this.clockDate = this.add.text(-28, -14, dateLabel(this.dayCount || 1), {
       ...f, fontSize: '11px', color: '#f8d797', stroke: '#061015', strokeThickness: 2,
     }).setOrigin(0, 0.5); this.clockDate.setScrollFactor(0);
-    this.clockTime = this.add.text(78, 0, clockLabel(0), {
+    this.clockTime = this.add.text(-28, 7, clockLabel(0), {
       ...f, fontSize: '13px', color: '#effff9', stroke: '#061015', strokeThickness: 2,
     }).setOrigin(0, 0.5); this.clockTime.setScrollFactor(0);
-    this.clockCredits = this.add.text(78, 20, '1,240 CR', {
+    this.clockCredits = this.add.text(78, 7, '1,240 CR', {
       ...f, fontSize: '11px', color: '#f3bd67', stroke: '#061015', strokeThickness: 2,
-    }).setOrigin(0, 0.5); this.clockCredits.setScrollFactor(0);
+    }).setOrigin(1, 0.5); this.clockCredits.setScrollFactor(0);
     this.clockPanel.add([clockPlate, this.clockWeather, this.clockDate, this.clockTime, this.clockCredits]);
     screenFix.push(this.clockPanel);
-    this.colonyMark = this.add.text(width - 18, 66, // below the HTML mute/touch buttons (top-right, ~58px)
+    this.colonyMark = this.add.text(width - 18, 136, // SF121 — under the clock plate (y 102, 72 px tall)
       'B-612  /  FRONTIER AGRICULTURE', {
       ...f, fontSize: '12px', color: '#b8e0d8',
       stroke: '#061015', strokeThickness: 3,
@@ -1320,6 +1324,17 @@ class PlanetScene extends Phaser.Scene {
       || this.showingHub || this.showingBackpack || this.showingSmithy || this.showingCorridor
       || this.showingReckoning || this.showingShip || this.cropMenu || this.eventQueue
       || !!this._fishing;   // SF108 — the reeling panel keeps the hotbar quiet too
+  }
+  // SF121 — the hotbar and stamina bar step aside while a dialogue or panel owns the screen.
+  _updateHudLayers() {
+    const hide = !!this._panelsOpen();
+    if (!this.hotbar || hide === this._hudHidden) return;
+    this._hudHidden = hide;
+    const parts = [this.hotbar, this.staminaFrame, this.staminaTrack, this.staminaFill, this.staminaLabel, this.staminaText];
+    const alpha = hide ? 0 : 1;
+    this.tweens.killTweensOf(parts);
+    if (reducedMotion()) parts.forEach((o) => o.setAlpha(alpha));
+    else this.tweens.add({ targets: parts, alpha, duration: 120 });
   }
   // rebuild the 10 slots from the current inventory signature
   _refreshHotbar() {
@@ -2649,10 +2664,11 @@ rations, and your name on the manifest.
     if (!this.fishHint) return;
     const px = this.playerSpr.x / T, py = this.playerSpr.y / T;
     const d1 = Math.hypot(px - 27, py - 22), d2 = Math.hypot(px - 38, py - 21);
+    const rod = this.equipped === 'rod';   // SF121 — only promise a cast the player can make
     let near = false, label = '';
-    if (d1 <= 3.5 && !this.casting) { near = true; label = 'CAST · stardust shore (rod in hand)'; }
-    else if (d2 <= 3.5 && !this.casting) { near = true; label = 'CAST · deep drop (rare · night fish)'; }
-    this.fishHint.setVisible(near).setPosition(this.playerSpr.x, this.playerSpr.y - 46).setAlpha(near ? 0.9 : 0);
+    if (d1 <= 3.5 && !this.casting) { near = true; label = rod ? 'CAST · stardust shore' : 'equip the rod (5) to cast'; }
+    else if (d2 <= 3.5 && !this.casting) { near = true; label = rod ? 'CAST · deep drop (rare · night fish)' : 'equip the rod (5) to cast'; }
+    this.fishHint.setVisible(near).setPosition(this.playerSpr.x + this.worldX, this.playerSpr.y + this.worldY - 46).setAlpha(near ? 0.9 : 0);
     if (near && this._fishHintLabel !== label) { this._fishHintLabel = label; if (this._fishHintTxt) this._fishHintTxt.setText(label); }
   }
   _seasonName() {
@@ -2747,7 +2763,7 @@ rations, and your name on the manifest.
     const px = this.playerSpr.x / T, py = this.playerSpr.y / T;
     const d = Math.hypot(px - this.mineX, py - this.mineY);
     const near = d <= 4 && !this.casting2;
-    this.mineHint.setVisible(near).setPosition(this.playerSpr.x, this.playerSpr.y - 62).setAlpha(near ? 0.9 : 0);
+    this.mineHint.setVisible(near).setPosition(this.playerSpr.x + this.worldX, this.playerSpr.y + this.worldY - 62).setAlpha(near ? 0.9 : 0);
   }
 
   // ── Cooking at the house kitchen ──
@@ -3313,6 +3329,7 @@ rations, and your name on the manifest.
         ft.cropSpr.setAngle(Math.sin(time / 700 + (ft.x * 0.9 + ft.y * 1.7)) * swayAmp);
       }
     }
+    this._updateHudLayers();   // SF121 — every frame, whichever branch below returns early
     // SF20: the context prompt chip (throttled ~8×/s) — shows what SPACE/A will
     // do at the resolved target, before the press lands.
     this._updateInteractPrompt(time);
@@ -4249,7 +4266,7 @@ rations, and your name on the manifest.
       const fullW = this.staminaTrack.width || 14;
       this.staminaFill.height = fullH * ratio;
       this.staminaFill.width = fullW;
-      // Track top minus the fill height keeps the fill anchored at the bottom.
+      // The fill hangs from its top edge (origin 0.5,0), so its top drops as stamina does.
       this.staminaFill.y = this.staminaTrack.y + fullH / 2 - fullH * ratio;
       this.staminaFill.setFillStyle(ratio < 0.25 ? 0xf06f68 : ratio < 0.55 ? 0xf3bd67 : 0x6be7d0);
       this.staminaFill.setVisible(this.energy > 0 || ratio > 0);
@@ -4270,6 +4287,7 @@ rations, and your name on the manifest.
       const birthdays = birthdayToday(Object.values(NPC_DATA), this.dayCount || 1);
       const tail = birthdays.map((id) => NPC_DATA[id].name).join(', ');
       this.clockDate.setText(dateLabel(this.dayCount || 1) + (tail ? ` · 🎂 ${tail}` : ''));
+      this.clockDate.setScale(Math.min(1, 86 / Math.max(1, this.clockDate.width)));   // SF121 — stay left of the weather glyph
     }
     if (this.clockTime) {
       this.clockTime.setText(clockLabel(timeUnits));
@@ -4278,6 +4296,7 @@ rations, and your name on the manifest.
     if (this.clockCredits) {
       const credits = typeof this.credits === 'number' ? `${this.credits.toLocaleString('en-US')} CR` : '— CR';
       this.clockCredits.setText(credits);
+      this.clockCredits.setScale(Math.min(1, 50 / Math.max(1, this.clockCredits.width)));   // SF121 — clear of the time
     }
     if (this.clockPanel) this.clockPanel.setVisible(true);
     const animals = this.animals || {};
@@ -4308,7 +4327,8 @@ rations, and your name on the manifest.
         } else {
           this.questPlate.setVisible(true);
           const wMax = Math.min(430, this.game.config.width * 0.54);
-          this.questPlate.width = Math.max(160, Math.min(wMax, chip.length * 6.2 + 36));
+          // SF121 — setSize moves the outline too (a bare width change only resizes the fill)
+          this.questPlate.setSize(Math.max(160, Math.min(wMax, this.questChip.width + 24)), 38);
         }
       }
     }

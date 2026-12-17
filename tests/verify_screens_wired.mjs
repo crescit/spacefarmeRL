@@ -489,8 +489,8 @@ for (const [name, spot] of [['mine', MINE_SPOT], ['deep drop', DEEP_DROP_SPOT]])
   const updBody = (planetSrc.match(/\n  _updateInteractPrompt\(time\) \{[\s\S]*?\n  \}/) || [''])[0];
   check('prompt chip hides during panels/interiors (update() guard)',
     /interactPrompt\?\.setVisible\(false\)/.test(updBody));
-  check('prompt chip positioned at the resolved target',
-    /this\.interactPrompt\.setPosition\(target\.x, target\.y\)/.test(updBody));
+  check('prompt chip positioned at the resolved target (plus the map offset, SF121)',
+    planetSrc.includes('this.interactPrompt.setPosition(target.x + this.worldX, target.y + this.worldY)'));
   // every identifier the updater touches must be defined in it (a bare
   // `plate.` here was a ReferenceError that crashed update() every frame)
   for (const id of ['plate', 'keyTxt', 'bodyTxt']) {
