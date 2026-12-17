@@ -317,4 +317,40 @@ for (const end = Date.now() + 2000; Date.now() < end && tilled !== 'tilled';) {
 }
 check('farm: SPACE with the hoe tills the server tile within 2 s', tilled === 'tilled', `server ${JSON.stringify(swung.srv)} is ${tilled}`);
 
+// ═══ 5. SF115: the pack answers a real mouse — reorder, then pin ═══
+await closeDialogs(PLANET);
+await keyUntil('KeyI', `${P}.showingBackpack`);
+// centre of a panel-local point in page pixels (the canvas is scaled to fit)
+const packPoint = (expr) => evl(`(() => { const s = ${P}; const L = s._backpackLayout; const b = s.backpackPanel;
+  const slot = (i) => ({ x: L.slots[i].x + L.slots[i].w / 2 - L.width / 2, y: s._backpackGridY + L.slots[i].y + L.slots[i].h / 2 });
+  const pin = (i) => ({ x: s._backpackPinSlots[i].cell.x, y: s._backpackPinSlots[i].cell.y });
+  const p = ${expr}; const c = SpaceFarmer.game.canvas.getBoundingClientRect(); const g = SpaceFarmer.game.scale;
+  return { x: c.left + (b.x + p.x) * c.width / g.width, y: c.top + (b.y + p.y) * c.height / g.height }; })()`);
+const mouse = async (type, p, buttons) => {
+  await cmd('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: type === 'mouseMoved' ? 'none' : 'left', buttons, clickCount: type === 'mouseMoved' ? 0 : 1 });
+  await sleep(Math.max(120, frameMs * 2));
+};
+async function drag(from, to) {
+  await mouse('mouseMoved', from, 0);
+  await mouse('mousePressed', from, 1);
+  const held = await evl(`${P}._drag && ${P}._drag.id`);
+  await mouse('mouseMoved', { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }, 1);
+  await mouse('mouseMoved', to, 1);
+  await mouse('mouseReleased', to, 0);
+  return held;
+}
+const packIds = () => evl(`${P}._backpackLayout.slots.map(s => s.id).filter(Boolean)`);
+const before = await packIds();
+check('pack: at least 3 items to arrange', before.length >= 3, JSON.stringify(before));
+const held = await drag(await packPoint('slot(0)'), await packPoint('slot(2)'));
+check('pack: pressing a filled slot picks it up', held === before[0], `held ${held}`);
+const order = await evl(`${P}._packOrder`);
+check('pack: dragging slot 1 to slot 3 moves the item to index 2', Array.isArray(order) && order[2] === before[0], JSON.stringify(order));
+check('pack: the tooltip box shows the item', await evl(`!!(${P}._packFloat && ${P}._packFloat.text.text)`) === true);
+const first = (await packIds())[0];
+await drag(await packPoint('slot(0)'), await packPoint('pin(0)'));
+const pins = await evl(`${P}._hotbarPins`);
+check('pack: dropping slot 1 on pin cell 6 pins it', Array.isArray(pins) && pins.includes(first), `${first} → ${JSON.stringify(pins)}`);
+await keyUntil('Escape', `!${P}.showingBackpack`);
+
 await done();

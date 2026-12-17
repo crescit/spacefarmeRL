@@ -1599,7 +1599,7 @@ class PlanetScene extends Phaser.Scene {
     //    the dynamic rows below the static title/close. ──
     this.backpackPanel = this.add.container(width / 2, height / 2).setDepth(1012).setScrollFactor(0).setVisible(false);
     const bkBg = this.add.rectangle(0, 0, 480, 600, 0x070714, 0.96).setStrokeStyle(3, 0x67e1cd);
-    const bkTitle = this.add.text(0, -260, 'PACK', {
+    const bkTitle = this.add.text(0, -284, 'PACK', {   // SF115 — above the tool strip (stripY -246)
       fontFamily: "system-ui, 'Segoe UI', 'Trebuchet MS', sans-serif", fontSize: '16px', color: '#9dffec', fontStyle: 'bold',
     }).setOrigin(0.5);
     const bkClose = this.add.text(0, 270, '[1-5] EQUIP    [ESC/I] CLOSE', {
@@ -1612,7 +1612,7 @@ class PlanetScene extends Phaser.Scene {
     this._backpackLayout = null;
     this._backpackTooltip = null;
     this._backpackSlotObjects = [];
-    this._backpackGridY = 96;
+    this._backpackGridY = -20;   // SF115 — right under the pin strip's hint
     this._backpackTapWired = false;
     // SF106 — pack drag state: the held slot, its ghost icon, the floating
     // tooltip box; all cleared when the panel closes or the drag ends.
@@ -5963,7 +5963,7 @@ rations, and your name on the manifest.
         const px = pointer.x - this.backpackPanel.x;
         const py = pointer.y - this.backpackPanel.y;
         const slot = hitTest(layout, px - (-layout.width / 2), py - this._backpackGridY);
-        if (slot) this._showBackpackTooltip(slot);
+        if (slot && !this._drag) this._packPress(slot, pointer);
       });
     }
     if (this.audio) this.audio.sfx('ui_open', { volume: 0.35 });   // SF102 panel opens
@@ -6183,6 +6183,10 @@ rations, and your name on the manifest.
     this.backpackPanel.add(tip);
     this._backpackDynamic.push(tip);
     this._backpackTooltip = tip;
+    // SF115 — a container passes its scrollFactor to its children when it draws them but not when Phaser
+    // hit-tests them, so a scrolled camera moved every hit area off its slot. Pin the children too, one by one (the
+    // container's own updateChildren flag skips objects that never set a scrollFactor).
+    this.backpackPanel.list.forEach((o) => o.setScrollFactor(0));
   }
 
   // ── SF106 — pack hover: the slate tooltip box near the pointer with name,
@@ -6197,15 +6201,9 @@ rations, and your name on the manifest.
     const boxW = Math.max(140, text.split('\n')[0].length * 6.4 + 24);
     if (this._packFloat) {
       this._packFloat.text.setText(text);
-      this._packFloat.box.width = boxW;
-      this._packFloat.box.height = 40;
+      this._packFloat.box.setSize(boxW, 40);
     } else {
-      const box = this.add.rectangle(0, 0, boxW, 40, 0x0d1624, 0.96)
-        .setStrokeStyle(1, 0x2c3c50).setDepth(1201).setScrollFactor(0);
-      const text = this.add.text(0, 0, text, {
-        ...f, fontSize: '11px', color: '#e8ecff', align: 'left', lineSpacing: 2,
-      }).setOrigin(0, 0).setDepth(1202).setScrollFactor(0);
-      this._packFloat = { box, text };
+      this._makePackFloat(text, boxW);
     }
     if (pointer) {
       const bx = pointer.x + 16, by = pointer.y - 46;
@@ -6214,6 +6212,18 @@ rations, and your name on the manifest.
     }
     this._packFloat.box.setVisible(true);
     this._packFloat.text.setVisible(true);
+  }
+
+  // SF115 — built apart from _packHover: there, the new text object shadowed the string it was built from and
+  // every first hover or press threw before the drag could start.
+  _makePackFloat(label, boxW) {
+    const box = this.add.rectangle(0, 0, boxW, 40, 0x0d1624, 0.96)
+      .setStrokeStyle(1, 0x2c3c50).setDepth(1201).setScrollFactor(0);
+    const text = this.add.text(0, 0, label, {
+      fontFamily: "system-ui, 'Segoe UI', 'Trebuchet MS', sans-serif", stroke: '#04080c', strokeThickness: 2,
+      fontSize: '11px', color: '#e8ecff', align: 'left', lineSpacing: 2,
+    }).setOrigin(0, 0).setDepth(1202).setScrollFactor(0);
+    this._packFloat = { box, text };
   }
 
   _hidePackFloatTooltip() {
@@ -6294,6 +6304,12 @@ rations, and your name on the manifest.
     if (!layout) return;
     const slot = hitTest(layout, px - (-layout.width / 2), py - this._backpackGridY);
     if (slot && slot.index !== d.fromIndex) {
+      // SF115 — moveItem only moves ids the order already holds, so start from what the pack shows now
+      // (the open tab's items first, then the rest).
+      const shown = layout.slots.map((sl) => sl.id).filter(Boolean);
+      const rest = layoutGrid(this.inventory || {}, { rows: 99, order: this._packOrder }).slots
+        .map((sl) => sl.id).filter((id) => id && !shown.includes(id));
+      this._packOrder = [...shown, ...rest];
       this._packOrder = moveItem(this._packOrder || [], d.id, slot.index);
       this._savePackOrder();
       if (this.audio) this.audio.sfx('ui_tick', { volume: 0.3 });
