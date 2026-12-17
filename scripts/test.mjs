@@ -70,6 +70,7 @@ const offline = [
   'tests/verify_ship_reachable.mjs',
   'tests/verify_ship_layout.mjs',
   'tests/verify_walk_smoke_wired.mjs',
+  'tests/verify_farm_coords.mjs',
 ];
 const live = [
   'tests/verify_cooking_wire.mjs',

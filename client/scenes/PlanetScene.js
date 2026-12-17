@@ -37,6 +37,14 @@ if (_weatherGlobal) {
   weatherMod = createRequire(import.meta.url)('../../shared/weather.js');
 }
 const { weatherFor, forecast, forecastLine } = weatherMod;
+// SF114 — map tile ↔ server farm tile (shared/farmGrid.js), same dual-load as the weather service. Every farm
+// message goes out through toServerTile and every server tile comes back through toMapTile.
+let farmGridMod = globalThis.SpaceFarmerFarmGrid;
+if (!farmGridMod) {
+  const { createRequire } = await import('node:module');
+  farmGridMod = createRequire(import.meta.url)('../../shared/farmGrid.js');
+}
+const { FARM_SIZE: _farmSize, toServer: toServerTile, toMap: toMapTile } = farmGridMod;
 // SF97 — forage on screen: the shared forage service provides forageKey, the
 // stable id ('forage-<day>-<x>-<y>') the room's state.forage map is keyed by.
 // Dual-load, browser-safe: index.html does not load shared/forage.js as a
@@ -413,7 +421,7 @@ class PlanetScene extends Phaser.Scene {
         if (g === 'soil' || g === 'soil_b') {
           this.farmTiles.push({
             img, x, y, baseKey: gKey,
-            state: { x, y, type: 'empty', crop: '', growth: 0, watered: false },
+            state: { x, y, type: 'empty', crop: '', growth: 0, watered: false, locked: !toServerTile(x, y) },
           });
         } else if (g === 'water') {
           // carry the caustic family so the shimmer animates WITHOUT flattening
@@ -426,6 +434,13 @@ class PlanetScene extends Phaser.Scene {
         this.world.add(img);
       }
     }
+
+    // SF114 — a faint teal line around the real 8x8 plot; soil outside it is locked.
+    const plotA = toMapTile(0, 0), plotB = toMapTile(_farmSize - 1, _farmSize - 1);
+    this.plotOutline = this.add.graphics().setDepth(0.08);
+    this.plotOutline.lineStyle(2, 0x39c5bb, 0.45).strokeRect(plotA.x * T + 1, plotA.y * T + 1,
+      (plotB.x - plotA.x + 1) * T - 2, (plotB.y - plotA.y + 1) * T - 2);
+    this.world.add(this.plotOutline);
 
     // QA 0904B.9: packed sand/slate BORDER RING — soil tiles that touch grass
     // get a rim band so the farm edge feathers into worked earth instead of
@@ -3258,7 +3273,8 @@ rations, and your name on the manifest.
     }
     if (e === 'pickaxe') {
       if (Math.hypot(px - this.mineX, py - this.mineY) > 4) {
-        this.showToast('The ore vein is in the mine (south-west).');
+        const at = this._resolveInteractTarget();
+        if (!at || at.kind !== 'tile') this.showToast('The ore vein is in the mine (south-west).');
         return false;
       }
       this._swingTool();
@@ -4431,7 +4447,8 @@ rations, and your name on the manifest.
     if (!fs || !fs.tiles) return;
     for (const tile of fs.tiles) {
       if (!tile) continue;
-      const local = this.farmTiles && this.farmTiles.find(t => t.x === tile.x && t.y === tile.y);
+      const at = toMapTile(tile.x, tile.y);
+      const local = this.farmTiles && this.farmTiles.find(t => t.x === at.x && t.y === at.y);
       if (!local) continue;
       const type = tile.type || 'empty';
       const watered = !!tile.watered;
@@ -4793,6 +4810,7 @@ rations, and your name on the manifest.
   }
   // SF20: human label for a farm tile state
   _tileActionLabel(s) {
+    if (s.locked) return 'Locked — expand the farm';   // SF114 — soil outside the server's 8x8 plot
     // SF98: debris sits ABOVE the farm state on a tile — clearing it is the
     // tile's action until it's gone (tilling a debris tile is refused).
     if (s.debris === 'rock') return this.equipped === 'pickaxe' ? 'Break the rock' : 'Break the rock — equip the pickaxe';
@@ -4808,6 +4826,10 @@ rations, and your name on the manifest.
 
   handleTileAction(ft) {
     const s = ft.state;
+    // SF114 — soil the server does not own: say so, touch nothing.
+    if (s.locked) { this.showToast('Locked — expand the farm'); return; }
+    const srv = toServerTile(s.x, s.y);
+    if (s.debris) { this._clearDebris(s, srv); return; }
     switch (s.type) {
       case 'empty':
         if (this.equipped !== 'hoe') { this.showToast('Equip the HOE to till (M → Backpack).'); break; }
@@ -4816,7 +4838,7 @@ rations, and your name on the manifest.
         this._burnEnergy(tillCost);
         ft.img.setTexture(tex('farm.tilled'));
         const netTill = window.SpaceFarmer.net;
-        if (netTill && netTill.connected) netTill.send('till', { tileX: s.x, tileY: s.y });
+        if (netTill && netTill.connected) netTill.send('till', { tileX: srv.x, tileY: srv.y });
         this._swingTool();                            // the hoe swings as it tills
         this._tileFX(s.x, s.y, 'till');               // dust rings off the hoe
         puff(this, s.x * T + T / 2, s.y * T + T / 2, { color: 0xb89a7a, n: 6 });   // SF101 dust puff
@@ -4850,7 +4872,7 @@ rations, and your name on the manifest.
           const wcost = this._energyCost('water', 5);      // can tier scales the water
           this._burnEnergy(wcost);
           const net2 = window.SpaceFarmer.net;
-          if (net2 && net2.connected) net2.send('water', { tileX: s.x, tileY: s.y });
+          if (net2 && net2.connected) net2.send('water', { tileX: srv.x, tileY: srv.y });
           this._swingTool();                          // the can tips as it waters
           this._tileFX(s.x, s.y, 'water');            // a dew-ring on the shoot
           this._waterGlint(s.x, s.y);                 // SF30 dew motes rise + fade
@@ -4888,7 +4910,7 @@ rations, and your name on the manifest.
           this._setDebrisSprite(ft);   // SF98 debris rides along on every crop refresh
           const tag = 'it will regrow';
           const net3 = window.SpaceFarmer.net;
-          if (net3 && net3.connected) net3.send('harvest', { tileX: s.x, tileY: s.y });
+          if (net3 && net3.connected) net3.send('harvest', { tileX: srv.x, tileY: srv.y });
           if (this.audio) this.audio.sfx('harvest', { volume: 0.4 });
           this._popReward(s.x * T + T / 2, s.y * T - 6, `+${info.sellPrice} CR`, '#f7d698');
           this.showToast(`Harvested ${info.label}! +${info.sellPrice} CR, +1 to your bag — ${tag}`);
@@ -4898,7 +4920,7 @@ rations, and your name on the manifest.
           this._setCropSprite(ft);   // SF30 the bare tile loses its crop sprite
           this._setDebrisSprite(ft);   // SF98 debris rides along on every crop refresh
           const net4 = window.SpaceFarmer.net;
-          if (net4 && net4.connected) net4.send('harvest', { tileX: s.x, tileY: s.y });
+          if (net4 && net4.connected) net4.send('harvest', { tileX: srv.x, tileY: srv.y });
           if (this.audio) this.audio.sfx('harvest', { volume: 0.4 });
           this._popReward(s.x * T + T / 2, s.y * T - 6, `+${info.sellPrice} CR`, '#f7d698');
           this.showToast(`Harvested ${info.label}! +${info.sellPrice} CR, +1 to your bag (one-time)`);
@@ -4906,6 +4928,19 @@ rations, and your name on the manifest.
         break;
       }
     }
+  }
+
+  // SF114 — debris clears on the server ('harvest' pulls a weed bare-handed, 'mine' breaks a rock with the
+  // pickaxe); the tile updates when the farm state syncs back.
+  _clearDebris(s, srv) {
+    const rock = s.debris === 'rock';
+    if (this.equipped !== (rock ? 'pickaxe' : '')) { this.showToast(this._tileActionLabel(s)); return; }
+    const net = window.SpaceFarmer.net;
+    if (!net || !net.connected) return;
+    net.send(rock ? 'mine' : 'harvest', { tileX: srv.x, tileY: srv.y });
+    this._swingTool();
+    puff(this, s.x * T + T / 2, s.y * T + T / 2, { color: 0xb89a7a, n: 6 });
+    this.showToast(rock ? 'The rock breaks apart' : 'Weeds pulled');
   }
 
   // ── Plant a specific crop (from the picker) — sends server 'plant' ──
@@ -4920,7 +4955,8 @@ rations, and your name on the manifest.
     squash(this, ft.cropSpr, { x: 1.18, y: 0.8, ms: 110 });   // SF101 the seedling pops in
     this._tileFX(s.x, s.y, 'plant');                   // a gold glint in the soil
     const net = window.SpaceFarmer.net;
-    if (net && net.connected) net.send('plant', { tileX: s.x, tileY: s.y, crop: key });
+    const srv = toServerTile(s.x, s.y);
+    if (net && net.connected && srv) net.send('plant', { tileX: srv.x, tileY: srv.y, crop: key });
     if (this.audio) this.audio.sfx('plant', { volume: 0.45 });   // SF25 soft seed tick
     this.showToast(`Planted ${c.label || key}`);
   }

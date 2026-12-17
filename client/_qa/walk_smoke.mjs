@@ -298,4 +298,23 @@ const f2 = await evl('SpaceFarmer.game.loop.frame');
 // a frozen loop advances 0 frames; headless swiftshader can run at ~6 fps
 check('planet: game loop still running 2 s after walking', f2 - f1 > 2, `frames ${f1} → ${f2}`);
 
+// ═══ 4. SF114: till the farm — the SERVER tile under the map tile records it ═══
+const P = SCENE(PLANET);
+// map (8,11) = server (4,7): inside the plot, no debris, midway between the fence posts at x 6 and 10
+if (!await walkPath(PLANET, [[8 * 32 + 16, 21 * 32 + 16], [8 * 32 + 16, 11 * 32 + 16]], 'farm plot')) await done();
+await keyUntil('Digit2', `${P}.equipped === 'hoe'`);
+const swung = await evl(`(() => { const s = ${P}; const t = s._resolveInteractTarget();
+  const tx = Math.floor(s.playerSpr.x / 32), ty = Math.floor(s.playerSpr.y / 32);
+  return { kind: t && t.kind, label: t && t.label, srv: SpaceFarmerFarmGrid.toServer(tx, ty) }; })()`);
+check('farm: the plot tile underfoot offers to till', swung.kind === 'tile' && !!swung.srv, JSON.stringify(swung));
+const serverTile = (t) => evl(`(() => { const f = SpaceFarmer.net.getFarmState();
+  const t = f && f.tiles.find(t => t.x === ${t.x} && t.y === ${t.y}); return t ? t.type : null; })()`);
+await key('Space', 0);
+let tilled = null;
+for (const end = Date.now() + 2000; Date.now() < end && tilled !== 'tilled';) {
+  tilled = await serverTile(swung.srv || { x: -1, y: -1 });
+  await sleep(100);
+}
+check('farm: SPACE with the hoe tills the server tile within 2 s', tilled === 'tilled', `server ${JSON.stringify(swung.srv)} is ${tilled}`);
+
 await done();
