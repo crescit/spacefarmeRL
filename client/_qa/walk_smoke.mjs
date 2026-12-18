@@ -375,6 +375,8 @@ check('pack: dropping slot 1 on pin cell 6 pins it', Array.isArray(pins) && pins
 await keyUntil('Escape', `!${P}.showingBackpack`);
 
 // ═══ 6. SF116: talk, close — the closing press must not start a second talk ═══
+// SF117: with a tool in hand talking needs a face-to-face NPC; empty hands (1) talk to anyone close.
+await keyUntil('Digit1', `${P}.equipped === ''`);
 // NPCs wander, so chase the nearest one the way a player does until the prompt offers the talk.
 const talkTo = () => evl(`(() => { const s = ${P}; const t = s._resolveInteractTarget(); const p = s.playerSpr;
   const near = Object.values(s.npcBrains || {}).map(b => ({ id: b.id, x: b.x, y: b.y, d: Math.hypot(b.x - p.x, b.y - p.y) })).sort((a, b) => a.d - b.d)[0];
@@ -395,6 +397,24 @@ if (check('planet: walked up to an NPC', /^talk/i.test(talk.label || ''), JSON.s
   await sleep(800);
   const end = await evl(`({ open: ${P}.inDialogue, talks: ${P}.__talks })`);
   check('planet: talk + close starts exactly one talk', opened === true && end.open === false && end.talks === 1, JSON.stringify({ opened, ...end }));
+}
+
+// ═══ 7. SF117: cast from a lake edge far from the old fixed spots ═══
+await closeDialogs(PLANET);
+await keyUntil('Digit5', `${P}.equipped === 'rod'`);
+const here = await pos(PLANET);
+// the farm's bottom fence opens at column 8: line up on it, out to the open row 22,
+// east along it, then north up the river's west bank to (41,18)
+const legs = here[1] < 17 * 32 ? [[8 * 32 + 16, here[1]], [8 * 32 + 16, 22 * 32 + 16]] : [[here[0], 22 * 32 + 16]];
+if (await walkPath(PLANET, [...legs, [41 * 32 + 16, 22 * 32 + 16], [41 * 32 + 16, 18 * 32 + 16]], 'lake edge (41,18)')) {
+  const spot = await evl(`${P}._castSpot()`);
+  check('lake edge: the cast spot is the stardust shore', spot === 'stardust', String(spot));
+  await key('Space', 0);
+  let opened = false;
+  for (const end = Date.now() + 5000; Date.now() < end && !opened;) { opened = await evl(`!!${P}._fishing`); await sleep(150); }
+  const why = await evl(`(() => { const s = ${P}; return { casting: s.casting, toast: s._lastToast || (s.toastText && s.toastText.text) }; })()`);
+  check('lake edge: SPACE with the rod opens the fishing minigame', opened, JSON.stringify(why));
+  if (opened) await keyUntil('Escape', `!${P}._fishing`);
 }
 
 await done();

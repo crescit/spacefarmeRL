@@ -470,7 +470,9 @@ for (const [name, spot] of [['mine', MINE_SPOT], ['deep drop', DEEP_DROP_SPOT]])
   // priority = the pre-SF20 handleInteract order: interior points → shore →
   // NPCs → aliens → doors → tiles (first occurrence of each lookup)
   const order = ['intPoints', 'FILL_SPOT', 'npcBrains', 'ALIEN_DATA', 'BUILDINGS', 'farmTiles'];
-  const idxs = order.map((tok) => resBody.indexOf(tok));
+  // SF117: a tool with work on the tile now resolves BEFORE NPCs, so the plain
+  // (hands) tile lookup is the LAST farmTiles read
+  const idxs = order.map((tok) => tok === 'farmTiles' ? resBody.lastIndexOf(tok) : resBody.indexOf(tok));
   check('resolver keeps the existing priority order',
     idxs.every((i) => i > 0) && idxs.every((i, k) => k === 0 || i > idxs[k - 1]),
     `indices ${idxs.join(',')} for ${order.join('>')}`);
@@ -602,17 +604,17 @@ for (const [name, spot] of [['mine', MINE_SPOT], ['deep drop', DEEP_DROP_SPOT]])
     return j > 0 ? src.slice(i, j) : '';
   };
   const toolBody = fnBody(planetSrc, '_useEquippedTool() {');
-  const rodBranch = (toolBody.match(/if \(!atShore\) \{[\s\S]*?\}/) || [''])[0];
+  const rodBranch = (toolBody.match(/if \(!this\._castSpot\(\)\) \{[\s\S]*?\}/) || [''])[0];
   const pickBranch = (toolBody.match(/> 4\) \{[\s\S]*?\}/) || [''])[0];
   check('SF23 rod dead-end branch toasts a direction', rodBranch.includes('showToast')
-    && /lake shore \(east\)/.test(rodBranch));
+    && /_noWaterToast\(\)/.test(rodBranch));   // SF117: names the nearest water's direction
   check('SF23 pickaxe dead-end branch toasts a direction', pickBranch.includes('showToast')
     && /mine \(south-west\)/.test(pickBranch));
   check('SF23 hands-free branch stays silent (no hijacked NPC talk)', (toolBody.match(/if \(!e\) return false/) || []).length === 1);
 
   const fishBody = fnBody(planetSrc, 'fish() {');
   const mineBody = fnBody(planetSrc, 'mine() {');
-  check('SF23 fish() out-of-spot toast says east shore', /No water here — fish from the lake shore \(east\)/.test(fishBody));
+  check('SF23 fish() out-of-spot toast names the water direction', /this\.showToast\(this\._noWaterToast\(\)\)/.test(fishBody));
   check('SF23 mine() out-of-range toast says south-west vein', /The ore vein is in the mine \(south-west\)/.test(mineBody));
   const fillBody = fnBody(planetSrc, 'fillWater() {');
   check('SF23 fillWater no-tap toast points at the shore', /No tap here[\s\S]{0,80}shore \(east\)/.test(fillBody));

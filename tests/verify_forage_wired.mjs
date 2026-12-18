@@ -67,7 +67,9 @@ check('_resolveInteractTarget found', !!resolver);
 const rBody = resolver ? resolver[0] : '';
 
 const forageAt = rBody.indexOf("kind: 'forage'");
-const farmTileAt = rBody.indexOf("kind: 'tile'");
+// SF117: an equipped tool's own tile target resolves early (forage never spawns on the
+// farm, so they cannot clash); the plain farm-tile lookup is the LAST 'tile' kind
+const farmTileAt = rBody.lastIndexOf("kind: 'tile'");
 check("interact target kind 'forage' exists", forageAt > 0);
 check('forage branch sits BEFORE the farm-tile lookup', forageAt > 0 && farmTileAt > forageAt,
   `forage ${forageAt} < tile ${farmTileAt}`);

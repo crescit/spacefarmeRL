@@ -2482,14 +2482,12 @@ rations, and your name on the manifest.
     if (this.equipped !== 'rod') { this.showToast('Equip the FISHING ROD (backpack) to cast.'); return; }
     const px = this.playerSpr.x / T, py = this.playerSpr.y / T;
     const net = window.SpaceFarmer.net;
-    // two fishing spots: stardust shore (common) and the deep drop (rare)
-    const d1 = Math.hypot(px - 27, py - 22), d2 = Math.hypot(px - 38, py - 21);
-    let spot = null;
-    if (d1 <= 3.5) spot = 'stardust';
-    else if (d2 <= 3.5) spot = 'deep';
+    // SF117 — any lake edge casts ('stardust'); the deep drop stays the rare spot
+    const spot = this._castSpot();
     if (!spot) {
-      this._pingSpot(27, 22, 'STARDUST SHORE');
-      this.showToast('No water here — fish from the lake shore (east).');
+      const w = this._nearestWater();
+      if (w) this._pingSpot(w.x, w.y, 'WATER');
+      this.showToast(this._noWaterToast());
       return;
     }
     if (!net || !net.connected) { this.showToast('Offline — no fishing.'); return; }
@@ -2500,7 +2498,8 @@ rations, and your name on the manifest.
     const isNight = !!this.isNight;
     const epCost = this._energyCost('fish', 10);     // rod tier cuts the casting cost
     this.showToast(`🎣 Casting ${spot === 'deep' ? 'into the deep drop' : 'at the stardust shore'}${isNight ? ' (night)' : ''}... (~${epCost} EP)`);
-    const pondX = 27 * T, pondY = 21.5 * T;
+    const wt = this._nearestWater() || { x: 27, y: 21 };   // SF117 — the bobber lands in the water you face
+    const pondX = (wt.x + 0.5) * T, pondY = (wt.y + 0.5) * T;
     // a little bobber that bobs on the water while we wait
     const bob = this.add.graphics().setDepth(235);
     this._drawBobber(bob);
@@ -2662,12 +2661,11 @@ rations, and your name on the manifest.
   // per-frame: floating hint near EITHER fishing spot so it's discoverable
   _updateFishHint() {
     if (!this.fishHint) return;
-    const px = this.playerSpr.x / T, py = this.playerSpr.y / T;
-    const d1 = Math.hypot(px - 27, py - 22), d2 = Math.hypot(px - 38, py - 21);
+    const spot = this._castSpot();         // SF117 — the same rule the cast uses
     const rod = this.equipped === 'rod';   // SF121 — only promise a cast the player can make
     let near = false, label = '';
-    if (d1 <= 3.5 && !this.casting) { near = true; label = rod ? 'CAST · stardust shore' : 'equip the rod (5) to cast'; }
-    else if (d2 <= 3.5 && !this.casting) { near = true; label = rod ? 'CAST · deep drop (rare · night fish)' : 'equip the rod (5) to cast'; }
+    if (spot === 'stardust' && !this.casting) { near = true; label = rod ? 'CAST · stardust shore' : 'equip the rod (5) to cast'; }
+    else if (spot === 'deep' && !this.casting) { near = true; label = rod ? 'CAST · deep drop (rare · night fish)' : 'equip the rod (5) to cast'; }
     this.fishHint.setVisible(near).setPosition(this.playerSpr.x + this.worldX, this.playerSpr.y + this.worldY - 46).setAlpha(near ? 0.9 : 0);
     if (near && this._fishHintLabel !== label) { this._fishHintLabel = label; if (this._fishHintTxt) this._fishHintTxt.setText(label); }
   }
@@ -3283,6 +3281,60 @@ rations, and your name on the manifest.
     this.tweens.add({ targets: this.toolSpr, angle: 0, duration: 260, ease: 'Back.easeOut' });
   }
 
+  // SF117 — where a cast from here lands: 'deep' near the deep drop, 'stardust'
+  // beside any water tile of the lake, else null (the server picks the catch).
+  _castSpot() {
+    const px = this.playerSpr.x / T, py = this.playerSpr.y / T;
+    if (Math.hypot(px - 38, py - 21) <= 3.5) return 'deep';
+    const g = this.ground || [];
+    for (let y = Math.floor(py) - 2; y <= Math.floor(py) + 2; y++) {
+      for (let x = Math.floor(px) - 2; x <= Math.floor(px) + 2; x++) {
+        if (g[y] && g[y][x] === 'water' && Math.hypot(px - (x + 0.5), py - (y + 0.5)) <= 1.5) return 'stardust';
+      }
+    }
+    return null;
+  }
+  // SF117 — nearest water tile to the player (for the 'No water here' toast + ping)
+  _nearestWater() {
+    const px = this.playerSpr.x / T, py = this.playerSpr.y / T;
+    const g = this.ground || [];
+    let best = null;
+    for (let y = 0; y < g.length; y++) {
+      const row = g[y] || [];
+      for (let x = 0; x < row.length; x++) {
+        if (row[x] !== 'water') continue;
+        const d = Math.hypot(px - (x + 0.5), py - (y + 0.5));
+        if (!best || d < best.d) best = { x, y, d };
+      }
+    }
+    return best;
+  }
+  _noWaterToast() {
+    const w = this._nearestWater();
+    if (!w) return 'No water here.';
+    const dx = w.x + 0.5 - this.playerSpr.x / T, dy = w.y + 0.5 - this.playerSpr.y / T;
+    const ns = dy < -1 ? 'north' : dy > 1 ? 'south' : '';
+    const ew = dx < -1 ? 'west' : dx > 1 ? 'east' : '';
+    return `No water here — the lake is ${ns + ew || 'right here'}.`;
+  }
+  // SF117 — does the equipped tool have real work on this farm tile?
+  _toolWorksOn(s) {
+    if (!s || s.locked) return false;
+    const e = this.equipped;
+    if (s.debris) return s.debris === 'rock' && e === 'pickaxe';
+    if (s.type === 'empty') return e === 'hoe';
+    if (s.type === 'seeded' || s.type === 'growing') return e === 'watering' && !s.watered;
+    return false;
+  }
+  // SF117 — talking needs empty hands, or facing the NPC from within one tile
+  _canTalkTo(b, px, py, facing) {
+    if (!this.equipped) return true;
+    if (!b) return false;
+    const vx = b.x / T - px, vy = b.y / T - py, d = Math.hypot(vx, vy);
+    if (d > 1) return false;
+    return d < 0.35 || (vx * facing[0] + vy * facing[1]) > d * 0.5;
+  }
+
   // ── Equipped-tool action: only when the tool has a target in range, so a
   //    rod never hijacks talking to an NPC. Field work (hoe/can/harvest) is
   //    handled inside handleTileAction; the shore tap refill lives in
@@ -3294,9 +3346,8 @@ rations, and your name on the manifest.
     if (!e) return false;                       // hands do the interacting
     const px = this.playerSpr.x / T, py = this.playerSpr.y / T;
     if (e === 'rod') {
-      const atShore = Math.hypot(px - 27, py - 22) <= 3.5 || Math.hypot(px - 38, py - 21) <= 3.5;
-      if (!atShore) {
-        this.showToast('No water here — fish from the lake shore (east).');
+      if (!this._castSpot()) {                 // SF117 — any lake edge, not two fixed points
+        this.showToast(this._noWaterToast());
         return false;
       }
       this._swingTool();
@@ -4745,10 +4796,18 @@ rations, and your name on the manifest.
     // equipped rod/pickaxe at their spots (same tests as _useEquippedTool)
     const px = this.playerSpr.x / T, py = this.playerSpr.y / T;
     if (this.equipped === 'rod') {
-      const spot = Math.hypot(px - 27, py - 22) <= 3.5 ? 'stardust shore' : Math.hypot(px - 38, py - 21) <= 3.5 ? 'deep drop' : null;
+      const cs = this._castSpot();             // SF117
+      const spot = cs === 'deep' ? 'deep drop' : cs === 'stardust' ? 'stardust shore' : null;
       if (spot) return { kind: 'fish', label: `Cast at the ${spot}`, x: this.playerSpr.x, y: this.playerSpr.y - 42, run: () => this._useEquippedTool() };
     } else if (this.equipped === 'pickaxe') {
       if (Math.hypot(px - this.mineX, py - this.mineY) <= 4) return { kind: 'mine', label: 'Mine the asteroid vein', x: this.mineX * T, y: this.mineY * T - 22, run: () => this._useEquippedTool() };
+    }
+    // SF117 — a tool with real work on the tile under/ahead acts before any NPC
+    const facing0 = { front: [0, 1], back: [0, -1], left: [-1, 0], right: [1, 0] }[this.playerDir] || [0, 1];
+    if (this.equipped) {
+      const toolFt = this.farmTiles.find(f => f.x === ptx && f.y === pty && this._toolWorksOn(f.state))
+        || this.farmTiles.find(f => f.x === ptx + facing0[0] && f.y === pty + facing0[1] && this._toolWorksOn(f.state));
+      if (toolFt) return { kind: 'tile', label: this._tileActionLabel(toolFt.state), x: toolFt.x * T + T / 2, y: toolFt.y * T - 24, run: () => this.handleTileAction(toolFt) };
     }
     // NPCs — LIVE brain position (SF18), nearest within 1.6 tiles
     const npcHit = { d: Infinity, npc: null, b: null };
@@ -4756,7 +4815,7 @@ rations, and your name on the manifest.
       const d = Math.hypot(b.x / T - ptx, b.y / T - pty);
       if (d < npcHit.d) { npcHit.d = d; npcHit.npc = b.data || NPC_DATA[b.id]; npcHit.b = b; }
     }
-    if (npcHit.npc && npcHit.d < 1.6) {
+    if (npcHit.npc && npcHit.d < 1.6 && this._canTalkTo(npcHit.b, px, py, facing0)) {
       const npc = npcHit.npc, b = npcHit.b;
       return { kind: 'talk', label: `Talk to ${npc.name || npc.id || 'townsperson'}`, x: b.x, y: b.y - 42, run: () => this.startNPCDialogue(npc) };
     }
