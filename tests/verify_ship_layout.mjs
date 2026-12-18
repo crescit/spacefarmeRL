@@ -82,7 +82,7 @@ check('_refreshTracker records the panel bottom edge', /this\.trackerBottom = 12
 // ── 4. Tracker: credit counter sits on its own line ──
 check('credit counter owns a line under the fuel bar (no checklist overlap)',
   /fuelLabel\.setPosition\(fuelX \+ fuelW, fuelY - 10\)/.test(code) &&
-  /this\.trackerText\.setText\(\[[\s\S]*?Reach 500 cr & descend/.test(code));
+  /this\.trackerText\.setText\(\[[\s\S]*?Reach \$\{DESCEND_CR\} cr & descend/.test(code));   // SF120: gate is a constant
 check('fuel bar Y derives from the rendered checklist (never under it)',
   /const fuelY = Math\.round\(textBottom \+ 8\);/.test(code));
 

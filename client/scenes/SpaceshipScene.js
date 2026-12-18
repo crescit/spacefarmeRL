@@ -13,6 +13,11 @@ import { reducedMotion } from '../systems/Motion.js';
 const TILE_SIZE = 32;  // painterly colony scale (matches world)
 const MAP_W = 60;
 const MAP_H = 40;
+// SF120 — credits the ship tutorial asks for before the airlock opens. Client-only
+// practice gate (the planet economy is the server's); every '… cr' line reads it.
+const DESCEND_CR = 300;
+// SF120 — ship hotbar: 1-5 equip directly (same order as the backpack rows)
+const SHIP_KEY_TOOLS = ['', 'hoe', 'watering', 'pickaxe', 'rod'];
 const INTERACT_RANGE = 2.1;  // how close you must be for SPACE to act on a thing
 
 // ── Ship tutorial tool kit (local only — the ship has no live room economy).
@@ -124,14 +129,15 @@ const NPC_DIALOGUES = {
       '[C.O.R.A.]: You have been in cryo-sleep for 47 years. The ship is functional.',
       '[C.O.R.A.]: Your grandfather\u2019s farm on Asteroid B-612 awaits. But first — training.',
       '[C.O.R.A.]: Move with WASD or arrow keys. Press SPACE or E to interact.',
-      '[C.O.R.A.]: Your starter kit: HOE, WATERING CAN, PICKAXE, FISHING ROD. Open MENU (M) → BACKPACK to equip them.',
+      '[C.O.R.A.]: Your starter kit: 1 HANDS · 2 HOE · 3 WATERING CAN · 4 PICKAXE · 5 FISHING ROD. Press a number to equip; I opens the backpack.',
+      '[C.O.R.A.]: First, walk down to the CRYO POD and press SPACE to log your awakening.',
     ],
     x: 10, y: 4,
   },
   cryo_tutorial: {
     text: [
-      '[C.O.R.A.]: Good. You can move. Now approach the cryo-pod console and press SPACE.',
-      '[C.O.R.A.]: This is where you were stored. Touch it to log your awakening.',
+      '[C.O.R.A.]: Awakening logged. Forty-seven years in that pod — welcome back.',
+      '[C.O.R.A.]: The ship needs power. Press 4 for the PICKAXE, then mine the BRIDGE CONSOLE up north-east.',
     ],
     x: 12, y: 8,
   },
@@ -139,7 +145,7 @@ const NPC_DIALOGUES = {
     text: [
       '[C.O.R.A.]: Welcome to the bridge. Here you can see our trajectory.',
       '[C.O.R.A.]: Asteroid B-612 is 2.4 million kilometers ahead.',
-      '[C.O.R.A.]: The power crystal needs a PICKAXE. Open MENU (M) → BACKPACK and equip it.',
+      '[C.O.R.A.]: The power crystal needs a PICKAXE. Press 4 to equip it.',
       '[C.O.R.A.]: Then press SPACE to swing. Each asteroid yields 50-100 credits worth of ore.',
     ],
     x: 40, y: 4,
@@ -147,26 +153,26 @@ const NPC_DIALOGUES = {
   greenhouse_tutorial: {
     text: [
       '[C.O.R.A.]: This is the greenhouse module. Practice farming here.',
-      '[C.O.R.A.]: Step 1: Equip the HOE and press SPACE on an empty planter to till it.',
+      '[C.O.R.A.]: Step 1: Press 2 for the HOE and press SPACE on an empty planter to till it.',
       '[C.O.R.A.]: Step 2: Press SPACE again to plant a seed.',
-      '[C.O.R.A.]: Step 3: Equip the WATERING CAN and press SPACE to water the seedling.',
+      '[C.O.R.A.]: Step 3: Press 3 for the WATERING CAN and press SPACE to water the seedling.',
       '[C.O.R.A.]: The can drains as you water — refill it at the GREENHOUSE TAP.',
-      '[C.O.R.A.]: Crops grow overnight. Sleep in the bunk, then harvest with bare hands.',
-      '[C.O.R.A.]: Earn 500 credits total to qualify for planetary landing.',
+      '[C.O.R.A.]: Crops grow overnight. Sleep in the bunk, then press 1 and harvest with bare hands.',
+      `[C.O.R.A.]: Earn ${DESCEND_CR} credits total to qualify for planetary landing.`,
     ],
     x: 30, y: 22,
   },
   greenhouse_tap: {
     text: [
       '[C.O.R.A.]: The greenhouse tap. Gasket-gleaming, gravity-fed stardust dew.',
-      '[C.O.R.A.]: Equip the WATERING CAN and press SPACE to fill it back to 100.',
+      '[C.O.R.A.]: Press 3 for the WATERING CAN and press SPACE to fill it back to 100.',
     ],
     x: 34, y: 22,
   },
   airlock: {
     text: [
       '[C.O.R.A.]: You have earned enough credits for landing. Proceeding to airlock.',
-      '[C.O.R.A.]: The 500 cr landing-fuel fee is spent on descent fuel — you land with the colony\'s starter purse.',
+      `[C.O.R.A.]: The ${DESCEND_CR} cr landing-fuel fee is spent on descent fuel — you land with the colony's starter purse.`,
       '[C.O.R.A.]: Prepare for planetary descent.',
     ],
     x: 46, y: 14,
@@ -181,7 +187,7 @@ const POI_SPECS = [
   { id: 'greenhouse', x: 31,   y: 20.8,label: 'GREENHOUSE',     tone: '0xb6ff9a', c: '#b6ff9a', sub: 'Hoe · plant · water' },
   { id: 'tap',        x: 34,   y: 21,  label: 'GREENHOUSE TAP', tone: '0x67e1cd', c: '#a8eeff', sub: 'Refill the can' },
   { id: 'bunk',       x: 21.5, y: 4.2, label: 'BUNK',            tone: '0xd9b8ff', c: '#d9b8ff', sub: 'Sleep → next day', noLabel: true },
-  { id: 'airlock',    x: 46,   y: 13.2,label: 'AIRLOCK',         tone: '0x9adcff', c: '#9adcff', sub: '500 cr → descend' },
+  { id: 'airlock',    x: 46,   y: 13.2,label: 'AIRLOCK',         tone: '0x9adcff', c: '#9adcff', sub: `${DESCEND_CR} cr → descend` },
 ];
 
 class SpaceshipScene extends Phaser.Scene {
@@ -481,6 +487,7 @@ class SpaceshipScene extends Phaser.Scene {
     this.threeKey = this.input.keyboard.addKey('THREE');
     this.fourKey = this.input.keyboard.addKey('FOUR');
     this.fiveKey = this.input.keyboard.addKey('FIVE');
+    this.iKey = this.input.keyboard.addKey('I');   // SF120 — I opens the backpack on the ship too
 
     // Touch controls — on-screen virtual controller for iPhone
     this.touchCtrl = new TouchControls(this);
@@ -538,8 +545,9 @@ class SpaceshipScene extends Phaser.Scene {
         else this.toggleHub();
       }
       if (Phaser.Input.Keyboard.JustDown(this.escKey)) this.closeAllPanels();
+      if (this.showingBackpack && Phaser.Input.Keyboard.JustDown(this.iKey)) { this.closeAllPanels(); return; }
       if (this.showingBackpack) {
-        const rowTools = ['', 'hoe', 'watering', 'pickaxe', 'rod'];
+        const rowTools = SHIP_KEY_TOOLS;
         const rowKeys = [this.oneKey, this.twoKey, this.threeKey, this.fourKey, this.fiveKey];
         rowKeys.forEach((k, i) => { if (k && Phaser.Input.Keyboard.JustDown(k)) this.equipTool(rowTools[i]); });
         if (Phaser.Input.Keyboard.JustDown(this.spaceKey)) this.closeAllPanels();
@@ -554,6 +562,9 @@ class SpaceshipScene extends Phaser.Scene {
       return;
     }
     if (Phaser.Input.Keyboard.JustDown(this.mKey)) this.toggleHub();
+    // SF120 — the hint bar's promises hold on the ship: I = backpack, 1-5 = tools
+    if (Phaser.Input.Keyboard.JustDown(this.iKey)) { this.openBackpack(); return; }
+    this._hotbarKeys();
     // ── Movement ──
     let dx = 0, dy = 0;
 
@@ -618,7 +629,7 @@ class SpaceshipScene extends Phaser.Scene {
     const inHand = this.equipped ? SHIP_KIT[this.equipped].label : 'HANDS';
     const tankPart = this.equipped === 'watering' ? ` 💧${this.waterLevel}/${SHIP_TANK_MAX}` : '';
     this.hudText.setText(
-      `💰 ${this.credits} cr  ⚡ ${this.energy}  🛠️ ${inHand}${tankPart}  📅 Day ${this.dayCount}`
+      `💰 ${this.credits} cr  ⚡ ${this.energy}  🛠️ ${inHand}${tankPart}  📅 Practice day ${this.dayCount}`
     );
 
     // ── Update planter visuals + render sprites ──
@@ -712,7 +723,7 @@ class SpaceshipScene extends Phaser.Scene {
       this.checks.wake = true;
       this.tutorialStep = 1;
       this.tool = 'none';
-      this.setObjective('power', 'Awake! Equip the PICKAXE (MENU → BACKPACK), then mine the BRIDGE CONSOLE to restore power.', this.bridgeConsole.x, this.bridgeConsole.y);
+      this.setObjective('power', 'Awake! Press 4 for the PICKAXE, then mine the BRIDGE CONSOLE to restore power.', this.bridgeConsole.x, this.bridgeConsole.y);
       return;
     }
 
@@ -726,7 +737,7 @@ class SpaceshipScene extends Phaser.Scene {
     //    tools gate their craft; the console teaches you to switch tools).
     if (this.dist(px, py, this.bridgeConsole.x, this.bridgeConsole.y) < range) {
       if (this.equipped !== 'pickaxe') {
-        this._cueText('The crystal needs a PICKAXE — open MENU (M) → BACKPACK and equip it.');
+        this._cueText('The crystal needs a PICKAXE — press 4 to equip it.');
         return;
       }
       if (!this.bridgeConsole.mined) {
@@ -740,7 +751,7 @@ class SpaceshipScene extends Phaser.Scene {
     // Greenhouse tap — equip the can and press SPACE to refill it.
     if (this.dist(px, py, SHIP_TAP.x, SHIP_TAP.y) < range) {
       if (this.equipped !== 'watering') {
-        this._cueText('Equip the WATERING CAN (MENU → BACKPACK) to use the tap.');
+        this._cueText('Press 3 for the WATERING CAN to use the tap.');
         return;
       }
       this.waterLevel = SHIP_TANK_MAX;
@@ -764,16 +775,16 @@ class SpaceshipScene extends Phaser.Scene {
 
     // Airlock
     if (this.dist(px, py, this.airlock.x, this.airlock.y) < range) {
-      if (this.credits >= 500) {
+      if (this.credits >= DESCEND_CR) {
         this.checks.descend = true;
         this.showDialogue(NPC_DIALOGUES.airlock.text);
         this._refreshTracker();
         this.setObjective('descend', 'You did it! Stay by the AIRLOCK — descent starting.', this.airlock.x, this.airlock.y);
         this.time.delayedCall(3000, () => this.landOnPlanet());
       } else {
-        this.showDialogue([`[Airlock]: Need 500 cr to descend (you have ${this.credits} cr). Equip the PICKAXE and mine, or harvest with HANDS.`]);
+        this.showDialogue([`[Airlock]: Need ${DESCEND_CR} cr to descend (you have ${this.credits} cr). Mine with the PICKAXE (4), or harvest with HANDS (1).`]);
         if (this.objective && this.objective.id !== 'fuel') {
-          this.setObjective('fuel', 'Earn 500 cr — mine with the PICKAXE, harvest with HANDS.', this.bridgeConsole.x, this.bridgeConsole.y);
+          this.setObjective('fuel', `Earn ${DESCEND_CR} cr — mine with the PICKAXE (4), harvest with HANDS (1).`, this.bridgeConsole.x, this.bridgeConsole.y);
         }
       }
       return;
@@ -820,6 +831,14 @@ class SpaceshipScene extends Phaser.Scene {
   toggleHub() {
     if (this.hub) this.hub.toggle();
     this.showingHub = this.hub ? this.hub.open : !this.showingHub;
+  }
+
+  // SF120 — 1-5 equip hands/hoe/can/pickaxe/rod straight from the world
+  _hotbarKeys() {
+    const keys = [this.oneKey, this.twoKey, this.threeKey, this.fourKey, this.fiveKey];
+    keys.forEach((k, i) => {
+      if (k && Phaser.Input.Keyboard.JustDown(k) && this.equipped !== SHIP_KEY_TOOLS[i]) this.equipTool(SHIP_KEY_TOOLS[i]);
+    });
   }
 
   // ── Backpack (ship tutorial): equip tools from the starter kit. Purely
@@ -1046,7 +1065,7 @@ class SpaceshipScene extends Phaser.Scene {
 
     // Fuel phase auto-guidance: point at where the money comes from next.
     if (this.objective.id === 'fuel') {
-      if (this.credits >= 500) {
+      if (this.credits >= DESCEND_CR) {
         this.setObjective('descend', 'Descent fueled! The AIRLOCK doors are ready.', this.airlock.x, this.airlock.y);
         return;
       }
@@ -1117,7 +1136,7 @@ class SpaceshipScene extends Phaser.Scene {
       line('power', 'Mine w/ pickaxe'),
       line('plant', 'Plant, water, harvest'),
       line('sleep', 'Sleep so it grows'),
-      line('fuel', 'Reach 500 cr & descend'),
+      line('fuel', `Reach ${DESCEND_CR} cr & descend`),
     ].join('\n'));
     // The fuel bar must never sit under the checklist: derive its Y from the
     // rendered text bounds, and grow the panel to contain text + bar + padding.
@@ -1133,9 +1152,9 @@ class SpaceshipScene extends Phaser.Scene {
     this.trackerBg.setSize(TRACK_W, trackH);
     // SF119: keep the panel's bottom edge on record — toasts park below it.
     this.trackerBottom = 12 + trackH;
-    const frac = Math.min(1, this.credits / 500);
+    const frac = Math.min(1, this.credits / DESCEND_CR);
     this.fuelFill.setDisplaySize(Math.max(2, frac * this.fuelW), 9);
-    this.fuelLabel.setText(`${Math.min(500, Math.floor(this.credits))} / 500 cr`);
+    this.fuelLabel.setText(`${Math.min(DESCEND_CR, Math.floor(this.credits))} / ${DESCEND_CR} cr`);
   }
 
 
@@ -1169,7 +1188,7 @@ class SpaceshipScene extends Phaser.Scene {
       case 'empty':
         // tilling needs the HOE (same rule as the planet)
         if (this.equipped !== 'hoe') {
-          this._cueText('Equip the HOE (MENU → BACKPACK) to till soil.');
+          this._cueText('Press 2 for the HOE to till soil.');
           return;
         }
         planter.state = 'tilled';
@@ -1180,12 +1199,12 @@ class SpaceshipScene extends Phaser.Scene {
         planter.crop = 'space-wheat';
         planter.state = 'seeded';
         this.cropsPlanted++;
-        this.showToast('[C.O.R.A.]: Seed planted. Now equip the WATERING CAN and press SPACE to water it.');
+        this.showToast('[C.O.R.A.]: Seed planted. Now press 3 for the WATERING CAN and press SPACE to water it.');
         break;
       case 'seeded':
         // watering needs the can, and the can needs water in the tank
         if (this.equipped !== 'watering') {
-          this._cueText('Equip the WATERING CAN (MENU → BACKPACK) to water the seedling.');
+          this._cueText('Press 3 for the WATERING CAN to water the seedling.');
           return;
         }
         if (this.waterLevel < SHIP_WATER_COST) {
@@ -1198,8 +1217,8 @@ class SpaceshipScene extends Phaser.Scene {
         planter.state = 'growing';
         this._swingTool();
         this.showToast('[C.O.R.A.]: Watered! The crop will grow overnight. Sleep to advance the day.');
-        if (!this.checks.plant) {
-          this.checks.plant = true;
+        if (!this._wateredOnce) {   // SF120 — 'Plant, water, harvest' waits for the first HARVEST
+          this._wateredOnce = true;
           this.setObjective('sleep', 'Sleep in the BUNK so the crop grows overnight.', 21.5, 4);
         } else {
           this._refreshTracker();
@@ -1222,7 +1241,7 @@ class SpaceshipScene extends Phaser.Scene {
   // harvest is bare-handed — equip EMPTY HANDS first (planet rule)
   handleHarvest(planter) {
     if (this.equipped !== '') {
-      this._cueText('Empty your hands (MENU → BACKPACK) to harvest.');
+      this._cueText('Press 1 for empty hands to harvest.');
       return;
     }
     const reward = 50;
@@ -1232,9 +1251,10 @@ class SpaceshipScene extends Phaser.Scene {
     planter.growth = 0;
     planter.watered = false;
     this.cropsHarvested++;
+    this.checks.plant = true;   // SF120 — the farming line ticks on the first harvest
     this.showToast(`[C.O.R.A.]: Harvested! +${reward} credits. Total: ${this.credits} cr.`);
     if (this.objective && (this.objective.id === 'sleep' || this.objective.id === 'plant' || this.objective.id === 'tap')) {
-      this.setObjective('fuel', 'Earn 500 cr — mine with the PICKAXE and harvest with HANDS.', this.bridgeConsole.x, this.bridgeConsole.y);
+      this.setObjective('fuel', `Earn ${DESCEND_CR} cr — mine with the PICKAXE (4), harvest with HANDS (1).`, this.bridgeConsole.x, this.bridgeConsole.y);
     } else {
       this._refreshTracker();
     }
@@ -1259,7 +1279,7 @@ class SpaceshipScene extends Phaser.Scene {
   // ── Non-blocking toast (ported from PlanetScene.showToast, amber ship accent) ──
   // SF119 layout: toasts park top-CENTER, just below the tutorial tracker's
   // bottom edge — they used to sit at y=44 where the panel paints the credit
-  // counter and 'Reach 500 cr & descend' right under them. Wraps at 720 px so
+  // counter and 'Reach … cr & descend' right under them. Wraps at 720 px so
   // the harvest/mining lines never bleed off the canvas.
   showToast(msg) {
     const { width } = this.game.config;
@@ -1359,12 +1379,12 @@ class SpaceshipScene extends Phaser.Scene {
     if (!this.checks.sleep) {
       this.checks.sleep = true;
       if (this.objective && (this.objective.id === 'sleep' || this.objective.id === 'plant')) {
-        this.setObjective('fuel', 'Earn 500 cr — mine with the PICKAXE, harvest with HANDS.', this.bridgeConsole.x, this.bridgeConsole.y);
+        this.setObjective('fuel', `Earn ${DESCEND_CR} cr — mine with the PICKAXE (4), harvest with HANDS (1).`, this.bridgeConsole.x, this.bridgeConsole.y);
       }
     }
     const net = window.SpaceFarmer.net;
     if (net && net.connected) net.send('advance');
-    this.showDialogue([`[C.O.R.A.]: Day ${this.dayCount} dawns. You feel rested. Crops are growing.`]);
+    this.showDialogue([`[C.O.R.A.]: Practice day ${this.dayCount} dawns. You feel rested. Crops are growing.`]);
     this._refreshTracker();
     this.renderSprites();
   }
@@ -1377,8 +1397,8 @@ class SpaceshipScene extends Phaser.Scene {
       targets: fuel, w: 2, duration: 2400, ease: 'Sine.easeIn',
       onUpdate: () => {
         this.fuelFill.setDisplaySize(Math.max(2, fuel.w), 9);
-        const left = Math.round(500 * Math.max(0, fuel.w - 2) / Math.max(1, startW - 2));
-        if (this.fuelLabel) this.fuelLabel.setText(`fuel ${left} / 500 cr`);
+        const left = Math.round(DESCEND_CR * Math.max(0, fuel.w - 2) / Math.max(1, startW - 2));
+        if (this.fuelLabel) this.fuelLabel.setText(`fuel ${left} / ${DESCEND_CR} cr`);
       },
     });
   }
@@ -1386,8 +1406,8 @@ class SpaceshipScene extends Phaser.Scene {
   landOnPlanet() {
     const net = window.SpaceFarmer.net;
     if (net && net.connected) net.send('completeTutorial');
-    this.showDialogue(['[C.O.R.A.]: Planetary landing sequence initiated. 500 cr of descent fuel burning.']);
-    // SF19: the 500 cr is the landing-fuel fee — drain the fuel bar visibly,
+    this.showDialogue([`[C.O.R.A.]: Planetary landing sequence initiated. ${DESCEND_CR} cr of descent fuel burning.`]);
+    // SF19: the DESCEND_CR fee is the landing-fuel fee — drain the fuel bar visibly,
     // then land. The planet's credits come from the server, never from here.
     this._drainDescentFuel();
     this.time.delayedCall(3000, () => {

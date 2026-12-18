@@ -250,7 +250,12 @@ await keyUntil('Space', `${S}.tutorialStep >= 1`, 3);
 let st = await shipState();
 check('cryo pod: SPACE wakes you (tutorialStep ≥ 1)', st.step >= 1, `step ${st.step}`);
 await closeDialogs(SHIP);
-await shipEquip('pickaxe', 'Digit4');
+// SF120 — the hotbar keys work on the ship: 4 equips the pickaxe, I opens the backpack
+await keyUntil('Digit4', `${S}.equipped === 'pickaxe'`);
+check("ship: pressing 4 equips the pickaxe", await evl(`${S}.equipped`) === 'pickaxe');
+await keyUntil('KeyI', `${S}.showingBackpack`);
+check('ship: pressing I opens the backpack', await evl(`${S}.showingBackpack && ${S}.backpackPanel.visible`) === true);
+await keyUntil('Escape', `!${S}.showingBackpack`);
 await closeDialogs(SHIP);
 
 // bridge console (40,4): up to row 4, along the deck, through the divider door

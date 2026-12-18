@@ -76,6 +76,7 @@ const offline = [
   'tests/verify_intro_polish.mjs',
   'tests/verify_hud_layers.mjs',
   'tests/verify_cast_anywhere.mjs',
+  'tests/verify_ship_flow.mjs',
 ];
 const live = [
   'tests/verify_cooking_wire.mjs',
