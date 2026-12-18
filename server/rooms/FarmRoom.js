@@ -49,6 +49,9 @@ defineTypes(QuestState, {
   arcDone: 'boolean',
 });
 
+// SF111 — skills: farming / fishing / mining / foraging, levels 1-10 + level-5 perks
+const { SKILLS, XP_GAIN, levelFor, perkFor } = require('../../shared/skills.js');
+
 class Player extends Schema {
   constructor(id, name) {
     super();
@@ -80,6 +83,7 @@ class Player extends Schema {
     this.mineFloor = 0;          // SF109 — the Mines: 0 = surface, n = floor n
     this.mineRocks = {};         // SF109 — 'x-y' → 'stone'|'copper'|'iron'|'crystal'|'ladder' on this floor
     this.mineLadder = '';        // SF109 — 'x-y' of the rock hiding this floor's ladder
+    this.skillXp = {};           // SF111 — skill → cumulative xp (farming, fishing, mining, foraging)
     this.staminaMax = 100;       // stamina ceiling — trains up with hard work (a skill you build)
     this.todayWork = 0;          // stamina spent today (drives conditioning + overnight recovery)
     this.quests = new QuestState();   // 'The Stardust Story' progress (server-authoritative)
@@ -113,6 +117,7 @@ defineTypes(Player, {
   mineFloor: 'number',              // SF109 — current Mines floor (0 = surface)
   mineRocks: { map: 'string' },     // SF109 — rocks on this floor, 'x-y' → kind
   mineLadder: 'string',             // SF109 — the rock that hides the ladder down
+  skillXp: { map: 'number' },       // SF111 — skill → cumulative xp
   staminaMax: 'number',             // stamina ceiling (trains up with hard work)
   todayWork: 'number',              // stamina spent so far today (conditioning tally)
   quests: { type: QuestState },     // 'The Stardust Story' quest progress
@@ -719,6 +724,7 @@ class FarmRoom extends Room {
       animalsFedDay: map(player.animalsFedDay),
       mineHp: player.mineHp, mineMax: player.mineMax,
       mineFloor: player.mineFloor || 0, mineRocks: map(player.mineRocks), mineLadder: player.mineLadder || '',
+      skillXp: map(player.skillXp),
       staminaMax: player.staminaMax || 100,
       todayWork: player.todayWork || 0,
       lifetime: map(player.lifetime),
@@ -798,6 +804,7 @@ class FarmRoom extends Room {
     player.mineFloor = data.mineFloor || 0;
     fill(player.mineRocks, data.mineRocks);
     player.mineLadder = data.mineLadder || '';
+    fill(player.skillXp, data.skillXp);
     player.staminaMax = data.staminaMax || 100;
     player.todayWork = data.todayWork || 0;
     fill(player.lifetime, data.lifetime);
@@ -924,6 +931,24 @@ class FarmRoom extends Room {
   // A per-session tally of what happened TODAY (earned/spent/harvested/...).
   // Flushes into a daySummary card payload on advance; lifetime totals also
   // accumulate here and survive New Game+.
+  // ── SF111 — skills ──
+  _skillLevel(player, skill) { return levelFor((player && player.skillXp && player.skillXp.get(skill)) || 0); }
+  _perk(player, skill) { return perkFor(skill, this._skillLevel(player, skill)); }
+  // add xp; returns { skill, level } when a level was crossed, else null. The
+  // client hears it on the handler's reply AND as a 'levelUp' message (some
+  // actions — harvest — are fire-and-forget).
+  _gainXp(client, player, skill, n) {
+    if (!player || !SKILLS.includes(skill) || !n) return null;
+    const before = player.skillXp.get(skill) || 0;
+    const after = before + n;
+    player.skillXp.set(skill, after);
+    const l0 = levelFor(before), l1 = levelFor(after);
+    if (l1 <= l0) return null;
+    const levelUp = { skill, level: l1 };
+    if (client && client.send) client.send('levelUp', levelUp);
+    return levelUp;
+  }
+
   _ledgerAdd(sessionId, deltas) {
     if (!this._dailyLedger) this._dailyLedger = new Map();
     const led = this._dailyLedger.get(sessionId) || { earned: 0, spent: 0, harvested: 0, sold: 0, fished: 0, mined: 0, gifts: 0, shipped: 0 };
@@ -1017,7 +1042,8 @@ class FarmRoom extends Room {
     const tool = TOOL_FOR_ACTION[action];
     const tier = (tool && player && player.tools && player.tools.get(tool)) || 'base';
     const mult = (TOOL_TIERS[tier] || TOOL_TIERS.base).energyMult || 1.0;
-    return Math.max(1, Math.round(base * mult));
+    const fishPerk = action === 'fish' ? this._perk(player, 'fishing') : null;   // SF111 — fishing 5
+    return Math.max(1, Math.round(base * mult) - (fishPerk ? fishPerk.value : 0));
   }
   _spendEnergy(player, action) {
     if (!player) return { ok: false, reason: 'no-player' };
@@ -1176,7 +1202,9 @@ class FarmRoom extends Room {
     if (!hands.ok) return hands;   // harvesting is bare-handed work
     const gate = this._spendEnergy(player, 'harvest');
     if (!gate.ok) return gate;
-    const info = CROP_INFO[tile.crop] || { cr: 50, regrow: false };
+    const baseInfo = CROP_INFO[tile.crop] || { cr: 50, regrow: false };
+    const cropPerk = this._perk(player, 'farming');                       // SF111 — farming 5: +10%
+    const info = cropPerk ? { ...baseInfo, cr: Math.round(baseInfo.cr * (1 + cropPerk.value)) } : baseInfo;
     const harvestedCrop = tile.crop;
     player.credits += info.cr;
     // SHIP-05 — the crop goes in the bag as well as paying the field bonus, so
@@ -1198,7 +1226,8 @@ class FarmRoom extends Room {
       tile.watered = false;
     }
     this.questEvent(client, { kind: 'harvest' });
-    return { ok: true, earned: info.cr, crop: harvestedCrop, energy: player.energy, credits: player.credits };
+    const levelUp = this._gainXp(client, player, 'farming', XP_GAIN.harvest);
+    return { ok: true, earned: info.cr, crop: harvestedCrop, energy: player.energy, credits: player.credits, ...(levelUp ? { levelUp } : {}) };
   }
 
   onTill(client, data) {
@@ -1267,9 +1296,12 @@ class FarmRoom extends Room {
     const key = forageKey(this.state.day, x, y);
     const item = this.state.forage ? this.state.forage.get(key) : null;
     if (!item) return { ok: false, reason: 'no-forage', x, y };
-    player.inventory.set(item, (player.inventory.get(item) || 0) + 1);
+    const forPerk = this._perk(player, 'foraging');                        // SF111 — foraging 5: 20% double
+    const qty = forPerk && this._rand() < forPerk.value ? 2 : 1;
+    player.inventory.set(item, (player.inventory.get(item) || 0) + qty);
     this.state.forage.delete(key);
-    return { ok: true, item, x, y };
+    const levelUp = this._gainXp(client, player, 'foraging', XP_GAIN.forage);
+    return { ok: true, item, qty, x, y, ...(levelUp ? { levelUp } : {}) };
   }
 
   // ── Crafting (the workshop): sprinklers from raw ore. ──
@@ -1787,7 +1819,8 @@ class FarmRoom extends Room {
     this._ledgerAdd(client.sessionId, { fished: 1 });
     this._checkMilestones(client);
     this.questEvent(client, { kind: 'fish' });
-    return { ok: true, item, qty: 1, worth, energy: player.energy };
+    const levelUp = this._gainXp(client, player, 'fishing', XP_GAIN.fish);
+    return { ok: true, item, qty: 1, worth, energy: player.energy, ...(levelUp ? { levelUp } : {}) };
   }
 
   // ── Mining — a persistent, swing-by-swing loop (not a one-shot):
@@ -1809,7 +1842,8 @@ class FarmRoom extends Room {
         if (!gate.ok) return gate;
         tile.debris = '';
         player.inventory.set('asteroid-dust', (player.inventory.get('asteroid-dust') || 0) + 1);
-        return { ok: true, cleared: 'rock', item: 'asteroid-dust', energy: player.energy };
+        const levelUp = this._gainXp(client, player, 'mining', XP_GAIN.rock);   // SF111
+        return { ok: true, cleared: 'rock', item: 'asteroid-dust', energy: player.energy, ...(levelUp ? { levelUp } : {}) };
       }
     }
     // SF109 — a rock on the current Mines floor ('x-y')
@@ -1833,13 +1867,16 @@ class FarmRoom extends Room {
     if (hardness >= 7)            { item = 'void-diamond';    worth = 250; }
     else if (hardness >= 5)        { item = roll < 0.5 ? 'silicon-carbide' : 'nickel-iron'; worth = roll < 0.5 ? 110 : 75; }
     else                          { item = roll < 0.5 ? 'nickel-iron' : 'asteroid-dust';   worth = roll < 0.5 ? 75 : 40; }
+    const minePerk = this._perk(player, 'mining');                         // SF111 — mining 5: 20% +1 ore
+    const oreQty = minePerk && this._rand() < minePerk.value ? 2 : 1;
     const cur = player.inventory.get(item) || 0;
-    player.inventory.set(item, cur + 1);
+    player.inventory.set(item, cur + oreQty);
     player.mineHp = 0; player.mineMax = 0;   // vein spent; next swing starts a new one
     this._ledgerAdd(client.sessionId, { mined: 1 });
     this._checkMilestones(client);
     this.questEvent(client, { kind: 'mine', broken: true });
-    return { ok: true, swing: 1, broken: true, item, worth, hp: 0, max: hardness, energy: player.energy };
+    const levelUp = this._gainXp(client, player, 'mining', XP_GAIN.rock);
+    return { ok: true, swing: 1, broken: true, item, qty: oreQty, worth, hp: 0, max: hardness, energy: player.energy, ...(levelUp ? { levelUp } : {}) };
   }
 
   // ── SF109 — the Mines ──
@@ -1894,14 +1931,17 @@ class FarmRoom extends Room {
     const gate = this._spendEnergy(player, 'mine');
     if (!gate.ok) return gate;
     const item = MINE_ROCK_ITEM[kind] || 'asteroid-dust';
-    player.inventory.set(item, (player.inventory.get(item) || 0) + 1);
+    const minePerk = this._perk(player, 'mining');                         // SF111 — mining 5: 20% +1 ore
+    const qty = minePerk && this._rand() < minePerk.value ? 2 : 1;
+    player.inventory.set(item, (player.inventory.get(item) || 0) + qty);
     const ladder = key === player.mineLadder;
     if (ladder) player.mineRocks.set(key, 'ladder');
     else player.mineRocks.delete(key);
     this._ledgerAdd(client.sessionId, { mined: 1 });
     this._checkMilestones(client);
     this.questEvent(client, { kind: 'mine', broken: true });
-    return { ok: true, rock: key, kind, item, worth: SELL_PRICES[item] || 0, ladder, floor: player.mineFloor, energy: player.energy };
+    const levelUp = this._gainXp(client, player, 'mining', XP_GAIN.rock);
+    return { ok: true, rock: key, kind, item, qty, worth: SELL_PRICES[item] || 0, ladder, floor: player.mineFloor, energy: player.energy, ...(levelUp ? { levelUp } : {}) };
   }
 
   // ── Cooking (at the house kitchen). ──

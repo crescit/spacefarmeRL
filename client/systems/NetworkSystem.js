@@ -140,6 +140,10 @@ class NetworkSystem {
       this.room.onMessage('daySummary', (d) => {
         if (window.SpaceFarmer.onDaySummary) window.SpaceFarmer.onDaySummary(d);
       });
+      // SF111 — a crossed skill level (also rides on the action's reply)
+      this.room.onMessage('levelUp', (d) => {
+        if (window.SpaceFarmer.onLevelUp) window.SpaceFarmer.onLevelUp(d);
+      });
 
       // SF62 — season's-end reckoning: the same prose face the agent season
       // gets, delivered on the day the calendar rolls into a new season.
@@ -190,7 +194,7 @@ class NetworkSystem {
       this.room.onMessage('*', (type, msg) => {
         const hook = { saved: 'onSaved', festivalPhase: 'onFestivalPhase',
           feastPeak: 'onFeastPeak', milestone: 'onMilestone',
-          daySummary: 'onDaySummary', seasonReckoning: 'onSeasonReckoning' }[type];
+          daySummary: 'onDaySummary', seasonReckoning: 'onSeasonReckoning', levelUp: 'onLevelUp' }[type];
         if (hook && window.SpaceFarmer[hook]) window.SpaceFarmer[hook](msg);
       });
 

@@ -80,6 +80,7 @@ const offline = [
   'tests/verify_planet_bodies.mjs',
   'tests/verify_mines.mjs',
   'tests/verify_mines_wired.mjs',
+  'tests/verify_skills.mjs',
 ];
 const live = [
   'tests/verify_cooking_wire.mjs',
