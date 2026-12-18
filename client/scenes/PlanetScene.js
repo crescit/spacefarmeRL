@@ -64,7 +64,7 @@ import { buildHotbar, slotForKey, scroll, slotAction } from '../systems/Hotbar.j
 import { itemInfo } from '../systems/ItemCatalog.js';
 import {
   MAP_W, MAP_H, ground, blocks, BUILDINGS, DECOR, NPC_POS,
-  PLAYER_START, fenceSpans, FENCE_Y_EXPORT,
+  PLAYER_START, fenceSpans, FENCE_Y_EXPORT, farmFence,
   MINE_SPOT, DEEP_DROP_SPOT,
 } from '../systems/MapData.js';
 
@@ -528,20 +528,37 @@ class PlanetScene extends Phaser.Scene {
         }
       }
     }.bind(this);
+    // SF122 — a gate breaks the run (no beam across it), so the opening is visible
+    // and matches farmFence() in MapData, which makes every other fence tile solid.
+    const southSlot = sbx0 + Math.floor((sbx1 - sbx0) / 2);
     for (const edgeY of [sby0, sby1]) {
-      const run = [];
-      for (let x = sbx0; x <= sbx1; x += 2) run.push({ x, y: edgeY });
+      let run = [];
+      for (let x = sbx0; x <= sbx1; x += 2) {
+        if (edgeY === sby1 && x === southSlot) { layFenceRun(run); run = []; continue; } // south gate
+        run.push({ x, y: edgeY });
+      }
       layFenceRun(run);
     }
     const gateSlot = sby0 + Math.floor((sby1 - sby0) / 2);
     for (const edgeX of [sbx0, sbx1]) {
-      const run = [];
+      let run = [];
       for (let y = sby0; y <= sby1; y += 2) {
-        if (edgeX === sbx1 && (y === gateSlot || y === gateSlot + 1)) continue; // gate gap
+        if (edgeX === sbx1 && (y === gateSlot || y === gateSlot + 1)) { layFenceRun(run); run = []; continue; } // gate gap
         run.push({ x: edgeX, y });
       }
       layFenceRun(run);
     }
+    // SF122 — paint each gate tile as a slate threshold with amber edges, so the
+    // opening reads at a glance (the soil-edge frames would otherwise run through it)
+    this.farmGateMarks = this.add.graphics().setDepth(0.105);
+    const fg = farmFence().gates;
+    for (const g of [...fg.south, ...fg.east]) {
+      this.farmGateMarks.fillStyle(0x3a4652, 0.92).fillRect(g.x * T + 1, g.y * T + 1, T - 2, T - 2);
+      this.farmGateMarks.lineStyle(1, 0xf3bd67, 0.75);
+      if (fg.south.includes(g)) this.farmGateMarks.lineBetween(g.x * T + 1, g.y * T + 2, g.x * T + T - 1, g.y * T + 2).lineBetween(g.x * T + 1, g.y * T + T - 2, g.x * T + T - 1, g.y * T + T - 2);
+      else this.farmGateMarks.lineBetween(g.x * T + 2, g.y * T + 1, g.x * T + 2, g.y * T + T - 1).lineBetween(g.x * T + T - 2, g.y * T + 1, g.x * T + T - 2, g.y * T + T - 1);
+    }
+    this.world.add(this.farmGateMarks);
     if (this.farmFencePosts.length < perimeterPosts - farmFenceGapTiles) {
       console.warn('SF10 farm fence covers ' + this.farmFencePosts.length +
         ' posts, expected >= ' + perimeterPosts);
@@ -656,8 +673,11 @@ class PlanetScene extends Phaser.Scene {
     for (const b of [...BUILDINGS].sort((a, c) => (a.y + a.h) - (c.y + c.h))) {
       const bldKey = b.key === 'tavern' ? texAt('bld.tavern', 0)
         : b.key === 'exchange' ? tex('bld.exchange') : resolveKey(b.tex);
-      const img = this.add.image(b.x * T, b.y * T, bldKey);
-      img.setDepth(b.y + b.h);
+      // SF122 — the art stands ON its footprint (bottom-centre on the footprint's
+      // bottom edge) and sorts by the footprint's bottom row: anyone south of the
+      // footprint (depth row + 1 > bottom row + 0.5) draws in front of it.
+      const img = this.add.image((b.x + b.w / 2) * T, (b.y + b.h) * T, bldKey).setOrigin(0.5, 1);
+      img.setDepth(b.y + b.h - 1 + 0.5);
       this.world.add(img);
       // long soft cast shadow under the structure (light from upper-left)
       const bs = this.add.image(b.x * T + 6, (b.y + b.h) * T + 2, tex('fx.bldShadow'))
@@ -666,7 +686,7 @@ class PlanetScene extends Phaser.Scene {
       this.world.add(bs);
       this.buildingSprites.push({ b, img });
       if (b.glow) {
-        const glow = this.add.image(b.x * T, b.y * T, resolveKey(b.glow))
+        const glow = this.add.image((b.x + b.w / 2) * T, (b.y + b.h) * T, resolveKey(b.glow)).setOrigin(0.5, 1)
           .setBlendMode(Phaser.BlendModes.ADD).setDepth(1001).setVisible(false);
         this.world.add(glow);
         glow.phase = Math.random() * Math.PI * 2;   // each landmark breathes on its own beat
@@ -3928,6 +3948,13 @@ rations, and your name on the manifest.
     b.working = Math.random() < 0.6;
   }
 
+  // SF122 — is (px_, py_) on the player's tile or one of its 4 neighbours?
+  _npcPlayerZone(px_, py_) {
+    if (!this.playerSpr) return false;
+    const ptx = Math.floor(this.playerSpr.x / T), pty = Math.floor(this.playerSpr.y / T);
+    return Math.abs(Math.floor(px_ / T) - ptx) + Math.abs(Math.floor(py_ / T) - pty) <= 1;
+  }
+
   npcFootprintBlocked(px_, py_) {
     // 32px body centered on (px_,py_): corners at ±15 → the 2x2 tiles the
     // sprite actually covers. If the footprint is clear, the center tile
@@ -4042,6 +4069,14 @@ rations, and your name on the manifest.
         if (!this.npcFootprintBlocked(b.x, oy)) b.y = oy;
         else if (!this.npcFootprintBlocked(ox, b.y)) b.x = ox;
         else { b.x = ox; b.y = oy; }
+      }
+      // SF122 — the player's tile and its 4 neighbours are blocked for a walking
+      // NPC: sidestep around them, else wait outside (never stop on the player)
+      if (this._npcPlayerZone(b.x, b.y) && !this._npcPlayerZone(ox, oy)) {
+        const side = [[-dy / d, dx / d], [dy / d, -dx / d]]
+          .map(([sx, sy]) => ({ x: ox + sx * move, y: oy + sy * move }))
+          .find((p) => !this._npcPlayerZone(p.x, p.y) && !this.npcFootprintBlocked(p.x, p.y));
+        if (side) { b.x = side.x; b.y = side.y; } else { b.x = ox; b.y = oy; }
       }
       // soft separation: don't stand on the player (skip if it hits a wall)
       const pd = Math.hypot(this.playerSpr.x - b.x, this.playerSpr.y - b.y);

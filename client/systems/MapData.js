@@ -28,9 +28,8 @@ const MINE_PATH_X = 22;   // vertical road → mine
 const FOREST_PATH_Y = 22; // horizontal road → forest
 const LAKE_PATH_X = 26;   // lake shore → road
 
-// Farm fence line (south + east edges, gate on the road side)
+// Old laser fence row (SF122 retired the line; the constant stays exported)
 const FENCE_Y = 16;
-const GATE_X = [FARM_PATH_X];
 
 // ── Ground grid [y][x] ── values: grass_a..f | path | soil | soil_b | water | plaza | sand | cliff | forest
 function makeGround() {
@@ -102,16 +101,8 @@ function makeBlocks(ground) {
   for (let y = 0; y < MAP_H; y++)
     for (let x = 0; x < MAP_W; x++)
       if (ground[y][x] === 'water') b[y][x] = true;
-  // farm fence posts (south edge, gate gap)
-  for (let x = 2; x < MAP_W; x += 4) {
-    if (GATE_X.includes(x)) continue;
-    b[FENCE_Y][x] = true;
-  }
-  // farm fence east edge (between field and road), gate gap
-  for (let y = FARM.y0; y <= FENCE_Y; y++) {
-    if (y % 4 === 0 && !GATE_X.includes(FARM_PATH_X)) continue;
-    b[y][FARM_PATH_X - 1] = true;
-  }
+  // SF122 — the farm fence blocks along every drawn segment; only its gates are open
+  for (const t of farmFence().tiles) b[t.y][t.x] = true;
   return b;
 }
 
@@ -270,13 +261,13 @@ export const DECOR = [
   // BLOCKING_DECOR), so walkability is unaffected — verifyWalkability still
   // runs on every layout edit regardless.
   // thicket W of the farm field (NW quadrant was one-tree-empty)
-  { tex: 'decor.tree_leaf', x: 4, y: 14 },
+  { tex: 'decor.tree_leaf', x: 3, y: 14 },
   { tex: 'decor.tree_leaf', x: 5, y: 14 },
-  { tex: 'decor.tree_leaf', x: 4, y: 15 },
-  { tex: 'decor.bush', x: 5, y: 15 },
+  { tex: 'decor.tree_leaf', x: 3, y: 16 },
+  { tex: 'decor.bush', x: 5, y: 16 },
   { tex: 'decor.bush', x: 3, y: 15 },
   { tex: 'decor.alien_flora', x: 4, y: 16 },
-  { tex: 'decor.alien_flora', x: 6, y: 15 },
+  { tex: 'decor.alien_flora', x: 6, y: 16 },
   // grove SE of the lake shore (NE quadrant filler)
   { tex: 'decor.tree_bloom', x: 44, y: 6 },
   { tex: 'decor.tree_bloom', x: 45, y: 7 },
@@ -331,21 +322,37 @@ export const DECOR = [
   { tex: 'decor.bush', x: 2, y: 20 },
 ];
 
-// ── Fence spans (beams between posts) ──
-export function fenceSpans() {
-  const spans = [];
-  for (let x = 2; x < MAP_W; x += 4) {
-    if (GATE_X.includes(x)) continue;
-    const next = x + 4;
-    if (next < MAP_W) {
-      let end = next;
-      if (GATE_X.includes(next)) end = x + 2;
-      if (end > x) spans.push({ x0: x, x1: end, y: FENCE_Y });
-    }
-  }
-  return spans;
+// ── SF122 — the farm fence: posts every 2 tiles around the soil (FARM bounds),
+//    one gate on the south edge and one on the east edge (the road side). A gate
+//    drops the posts on its slot tile(s); the open tiles run between the posts
+//    either side. tiles = every blocked fence tile; gates = the open ones.
+export function farmFence() {
+  const { x0, x1, y0, y1 } = FARM;
+  const sSlot = x0 + Math.floor((x1 - x0) / 2);   // south gate slot (post dropped)
+  const eSlot = y0 + Math.floor((y1 - y0) / 2);   // east gate slot (posts dropped: slot, slot+1)
+  const gateOf = (lo, hi, a, b) => {                // open tiles between the posts flanking [a, b]
+    let before = lo, after = hi;
+    for (let v = lo; v <= hi; v += 2) { if (v < a) before = v; if (v > b && after === hi) after = v; }
+    const open = [];
+    for (let v = before + 1; v < after; v++) open.push(v);
+    return open;
+  };
+  const south = gateOf(x0, x1, sSlot, sSlot).map((x) => ({ x, y: y1 }));
+  const east = gateOf(y0, y1, eSlot, eSlot + 1).map((y) => ({ x: x1, y }));
+  const isGate = (x, y) => south.some((g) => g.x === x && g.y === y) || east.some((g) => g.x === x && g.y === y);
+  const tiles = [];
+  for (let x = x0; x <= x1; x++) for (const y of [y0, y1]) if (!isGate(x, y)) tiles.push({ x, y });
+  for (let y = y0 + 1; y < y1; y++) for (const x of [x0, x1]) if (!isGate(x, y)) tiles.push({ x, y });
+  return { tiles, gates: { south, east }, slots: { south: sSlot, east: eSlot } };
 }
 
+// ── Fence spans (beams between posts) ──
+// SF122: the old laser line on row 16 is retired — it ran the whole map width,
+// blocked only at every 4th post, and walled the lake's south shore. The farm
+// fence above is the one fence; this returns no spans (the drawing code stays).
+export function fenceSpans() {
+  return [];
+}
 // ── NPC tile positions (spread across the world) ──
 export const NPC_POS = {
   nova: { x: 12, y: 6 },    // farm

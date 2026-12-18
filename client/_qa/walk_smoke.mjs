@@ -318,8 +318,14 @@ check('planet: game loop still running 2 s after walking', f2 - f1 > 2, `frames 
 
 // ═══ 4. SF114: till the farm — the SERVER tile under the map tile records it ═══
 const P = SCENE(PLANET);
-// map (8,11) = server (4,7): inside the plot, no debris, midway between the fence posts at x 6 and 10
-if (!await walkPath(PLANET, [[8 * 32 + 16, 21 * 32 + 16], [8 * 32 + 16, 11 * 32 + 16]], 'farm plot')) await done();
+// SF122 — the bottom fence is solid away from its gate: hold W up column 8 from below it
+if (await walkTo(PLANET, 8 * 32 + 16, 18 * 32 + 16, 'below the farm fence (column 8)')) {
+  await hold('KeyW', 1500);
+  const stopped = await pos(PLANET);
+  check('fence: holding W below the bottom fence stops at it', stopped[1] >= 16 * 32, `y ${Math.round(stopped[1])} (fence row 15 ends at ${16 * 32})`);
+}
+// in through the south gate (column 12), then to map (8,11): inside the plot, no debris
+if (!await walkPath(PLANET, [[12 * 32 + 16, 18 * 32 + 16], [12 * 32 + 16, 11 * 32 + 16], [8 * 32 + 16, 11 * 32 + 16]], 'farm plot (through the south gate)')) await done();
 await keyUntil('Digit2', `${P}.equipped === 'hoe'`);
 const underfoot = () => evl(`(() => { const s = ${P}; const t = s._resolveInteractTarget();
   const tx = Math.floor(s.playerSpr.x / 32), ty = Math.floor(s.playerSpr.y / 32);
@@ -408,9 +414,10 @@ if (check('planet: walked up to an NPC', /^talk/i.test(talk.label || ''), JSON.s
 await closeDialogs(PLANET);
 await keyUntil('Digit5', `${P}.equipped === 'rod'`);
 const here = await pos(PLANET);
-// the farm's bottom fence opens at column 8: line up on it, out to the open row 22,
-// east along it, then north up the river's west bank to (41,18)
-const legs = here[1] < 17 * 32 ? [[8 * 32 + 16, here[1]], [8 * 32 + 16, 22 * 32 + 16]] : [[here[0], 22 * 32 + 16]];
+// SF122: the farm's bottom fence opens at its gate (column 12): line up on it, out to
+// the open row 22, east along it, then north up the river's west bank to (41,18)
+const inFarm = here[0] < 21 * 32 && here[1] < 16 * 32;
+const legs = inFarm ? [[12 * 32 + 16, here[1]], [12 * 32 + 16, 22 * 32 + 16]] : [[here[0], 22 * 32 + 16]];
 if (await walkPath(PLANET, [...legs, [41 * 32 + 16, 22 * 32 + 16], [41 * 32 + 16, 18 * 32 + 16]], 'lake edge (41,18)')) {
   const spot = await evl(`${P}._castSpot()`);
   check('lake edge: the cast spot is the stardust shore', spot === 'stardust', String(spot));
