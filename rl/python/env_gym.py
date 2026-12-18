@@ -28,6 +28,8 @@ ACTION_LABELS = (
     "place",
     "craft",
     "forage",
+    "descend",
+    "ascend",
 )
 ANIMALS = ("chicken", "cow", "sheep")
 TOOLS_ORDER = ("", "hoe", "watering", "pickaxe", "rod")
@@ -210,6 +212,10 @@ class MacroActionCodec:
             return {"type": "place", "tileX": x, "tileY": y}
         if action == "craft":
             return {"type": "craft", "recipe": "sprinkler"}
+        if action == "mine":
+            rocks = (obs.get("mineRocks") or {}) if int(obs.get("mineFloor", 0) or 0) > 0 else {}
+            rock = next((k for k, v in sorted(rocks.items()) if v != "ladder"), None)
+            return {"type": "mine", "rock": rock} if rock else {"type": "mine"}
         if action == "forage":
             spots = sorted(((obs.get("state") or {}).get("world") or {}).get("forage") or {})
             x, y = (int(v) for v in spots[0].split("-")[-2:]) if spots else (0, 0)
@@ -311,6 +317,10 @@ class MacroActionCodec:
         allowed["buy"] = int(float(obs.get("credits", 0)) >= 5)
         allowed["fish"] = int(energy >= 10 and equipped == "rod")
         allowed["mine"] = int(energy >= 5 and equipped == "pickaxe")
+        floor = int(obs.get("mineFloor", 0) or 0)
+        rocks = obs.get("mineRocks") or {}
+        allowed["descend"] = int(floor == 0 or "ladder" in rocks.values())
+        allowed["ascend"] = int(floor > 0)
         counts = list(obs.get("animals") or [0] * len(ANIMALS))
         fed = list(obs.get("animalsFedToday") or [0] * len(ANIMALS))
         allowed["feedAnimal"] = int(any(

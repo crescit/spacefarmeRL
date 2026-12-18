@@ -77,6 +77,9 @@ class Player extends Schema {
     this.animalsFedDay = {};     // species → last day fed
     this.mineHp = 0;             // current vein's remaining swings (0 = idle)
     this.mineMax = 0;            // vein hardness: swings needed to break it
+    this.mineFloor = 0;          // SF109 — the Mines: 0 = surface, n = floor n
+    this.mineRocks = {};         // SF109 — 'x-y' → 'stone'|'copper'|'iron'|'crystal'|'ladder' on this floor
+    this.mineLadder = '';        // SF109 — 'x-y' of the rock hiding this floor's ladder
     this.staminaMax = 100;       // stamina ceiling — trains up with hard work (a skill you build)
     this.todayWork = 0;          // stamina spent today (drives conditioning + overnight recovery)
     this.quests = new QuestState();   // 'The Stardust Story' progress (server-authoritative)
@@ -107,6 +110,9 @@ defineTypes(Player, {
   animalsFedDay: { map: 'number' }, // species → last day fed
   mineHp: 'number',                 // mining vein progress (swings remaining)
   mineMax: 'number',                // vein hardness (total swings to break it)
+  mineFloor: 'number',              // SF109 — current Mines floor (0 = surface)
+  mineRocks: { map: 'string' },     // SF109 — rocks on this floor, 'x-y' → kind
+  mineLadder: 'string',             // SF109 — the rock that hides the ladder down
   staminaMax: 'number',             // stamina ceiling (trains up with hard work)
   todayWork: 'number',              // stamina spent so far today (conditioning tally)
   quests: { type: QuestState },     // 'The Stardust Story' quest progress
@@ -312,6 +318,8 @@ const GAME_ACTIONS = Object.freeze([
   { type: 'place', handler: 'onPlaceSprinkler', reply: true },
   { type: 'craft', handler: 'onCraft', reply: true },
   { type: 'forage', handler: 'onForage', reply: true },
+  { type: 'descend', handler: 'onDescend', reply: true },
+  { type: 'ascend', handler: 'onAscend', reply: true },
 ]);
 const GAME_ACTION_BY_TYPE = new Map(GAME_ACTIONS.map((action) => [action.type, action]));
 
@@ -460,6 +468,21 @@ const MINING_INFO = Object.freeze({
     '7': Object.freeze({ 'void-diamond': 1 }),
   }),
 });
+
+// ── SF109 — the Mines: a floor-by-floor descent. Each floor is a 6x4 cave grid
+//    with 12 rocks; one hides the ladder down. Deeper floors lean to iron/crystal.
+const MINE_GRID = Object.freeze({ w: 6, h: 4 });
+const MINE_ROCKS_PER_FLOOR = 12;
+const MINE_ROCK_ITEM = Object.freeze({
+  stone: 'asteroid-dust', copper: 'nickel-iron', iron: 'silicon-carbide', crystal: 'void-diamond',
+});
+function mineRockOdds(floor) {
+  const f = Math.max(1, floor) - 1;
+  const iron = Math.min(0.35, 0.08 + 0.05 * f);
+  const crystal = Math.min(0.25, 0.03 + 0.03 * f);
+  const copper = 0.3;
+  return { stone: Math.max(0.1, 1 - iron - crystal - copper), copper, iron, crystal };
+}
 
 // ══ 'THE STARDUST STORY' — the quest arc ═════════════════════════════════
 // 3 acts / 14 quests. Every objective maps to an EXISTING server event, so the
@@ -695,6 +718,7 @@ class FarmRoom extends Room {
       animals: map(player.animals),
       animalsFedDay: map(player.animalsFedDay),
       mineHp: player.mineHp, mineMax: player.mineMax,
+      mineFloor: player.mineFloor || 0, mineRocks: map(player.mineRocks), mineLadder: player.mineLadder || '',
       staminaMax: player.staminaMax || 100,
       todayWork: player.todayWork || 0,
       lifetime: map(player.lifetime),
@@ -771,6 +795,9 @@ class FarmRoom extends Room {
     // restored equipped tool and tank level exactly as they were saved)
     this._grantStarterTools(player, { fresh: false });
     player.mineHp = data.mineHp || 0; player.mineMax = data.mineMax || 0;
+    player.mineFloor = data.mineFloor || 0;
+    fill(player.mineRocks, data.mineRocks);
+    player.mineLadder = data.mineLadder || '';
     player.staminaMax = data.staminaMax || 100;
     player.todayWork = data.todayWork || 0;
     fill(player.lifetime, data.lifetime);
@@ -1785,6 +1812,8 @@ class FarmRoom extends Room {
         return { ok: true, cleared: 'rock', item: 'asteroid-dust', energy: player.energy };
       }
     }
+    // SF109 — a rock on the current Mines floor ('x-y')
+    if (data && typeof data.rock === 'string') return this._mineRock(client, player, data.rock);
     const gate = this._spendEnergy(player, 'mine');
     if (!gate.ok) return gate;
     // start a fresh vein if none is active (some veins are quick, some deep)
@@ -1811,6 +1840,68 @@ class FarmRoom extends Room {
     this._checkMilestones(client);
     this.questEvent(client, { kind: 'mine', broken: true });
     return { ok: true, swing: 1, broken: true, item, worth, hp: 0, max: hardness, energy: player.energy };
+  }
+
+  // ── SF109 — the Mines ──
+  // descend: from the surface, or once this floor's ladder is revealed. Lays a
+  // fresh floor: 12 rocks on the 6x4 grid, one of them hiding the ladder.
+  onDescend(client) {
+    const player = this.state.players.get(client.sessionId);
+    if (!player) return { ok: false, reason: 'no-player' };
+    const floor = player.mineFloor || 0;
+    if (floor > 0) {
+      let revealed = false;
+      player.mineRocks.forEach((kind) => { if (kind === 'ladder') revealed = true; });
+      if (!revealed) return { ok: false, reason: 'ladder-hidden', floor };
+    }
+    this._tickClock(client);
+    const next = floor + 1;
+    const cells = [];
+    for (let y = 0; y < MINE_GRID.h; y++) for (let x = 0; x < MINE_GRID.w; x++) cells.push(`${x}-${y}`);
+    for (let i = cells.length - 1; i > 0; i--) {         // seeded shuffle → pick 12 cells
+      const j = Math.floor(this._rand() * (i + 1));
+      [cells[i], cells[j]] = [cells[j], cells[i]];
+    }
+    const picked = cells.slice(0, MINE_ROCKS_PER_FLOOR);
+    const odds = mineRockOdds(next);
+    player.mineRocks.clear();
+    for (const key of picked) {
+      let r = this._rand(), kind = 'stone';
+      for (const k of ['crystal', 'iron', 'copper', 'stone']) { if (r < odds[k]) { kind = k; break; } r -= odds[k]; }
+      player.mineRocks.set(key, kind);
+    }
+    player.mineLadder = picked[Math.floor(this._rand() * picked.length)];
+    player.mineFloor = next;
+    return { ok: true, floor: next, rocks: picked.length };
+  }
+
+  // ascend: back to the surface; the floor is forgotten
+  onAscend(client) {
+    const player = this.state.players.get(client.sessionId);
+    if (!player) return { ok: false, reason: 'no-player' };
+    player.mineFloor = 0;
+    player.mineRocks.clear();
+    player.mineLadder = '';
+    return { ok: true, floor: 0 };
+  }
+
+  // one pickaxe swing breaks one rock on the current floor (stamina as a vein swing)
+  _mineRock(client, player, key) {
+    if (!player.mineFloor) return { ok: false, reason: 'not-in-mines' };
+    const kind = player.mineRocks.get(key);
+    if (!kind) return { ok: false, reason: 'no-rock', rock: key };
+    if (kind === 'ladder') return { ok: false, reason: 'is-ladder', rock: key };
+    const gate = this._spendEnergy(player, 'mine');
+    if (!gate.ok) return gate;
+    const item = MINE_ROCK_ITEM[kind] || 'asteroid-dust';
+    player.inventory.set(item, (player.inventory.get(item) || 0) + 1);
+    const ladder = key === player.mineLadder;
+    if (ladder) player.mineRocks.set(key, 'ladder');
+    else player.mineRocks.delete(key);
+    this._ledgerAdd(client.sessionId, { mined: 1 });
+    this._checkMilestones(client);
+    this.questEvent(client, { kind: 'mine', broken: true });
+    return { ok: true, rock: key, kind, item, worth: SELL_PRICES[item] || 0, ladder, floor: player.mineFloor, energy: player.energy };
   }
 
   // ── Cooking (at the house kitchen). ──
@@ -2058,4 +2149,4 @@ class FarmRoom extends Room {
   }
 }
 
-module.exports = { FarmRoom, FarmState, QuestState, Player, Tile, FarmPlot, GrandExchangeOrder, GAME_ACTIONS, dispatchGameAction, STARTER_INVENTORY, SHOP_PRICES, SELL_PRICES, MINING_INFO, NPC_GIFTS, HEART_THRESHOLDS, ANIMALS, PRODUCE_PRICES, CROP_INFO, FISH_INFO, TOOLS, RECIPES, DISH_SELL, DISH_GIFT_BONUS, QUESTS, QUEST_ORDER, ENERGY_COSTS, TOOL_DEFS, TOOL_TIERS, TIER_NEXT, TOOL_ORDER, TOOL_FOR_ACTION, TANK_MAX_FOR, tankMaxFor, WATER_TANK_MAX, WATER_USE_COST, CLOCK_TICK, DUSK, STAMINA_REST_RATE, STAMINA_TRAIN_RATE, STAMINA_MAX };
+module.exports = { MINE_GRID, MINE_ROCK_ITEM, mineRockOdds, FarmRoom, FarmState, QuestState, Player, Tile, FarmPlot, GrandExchangeOrder, GAME_ACTIONS, dispatchGameAction, STARTER_INVENTORY, SHOP_PRICES, SELL_PRICES, MINING_INFO, NPC_GIFTS, HEART_THRESHOLDS, ANIMALS, PRODUCE_PRICES, CROP_INFO, FISH_INFO, TOOLS, RECIPES, DISH_SELL, DISH_GIFT_BONUS, QUESTS, QUEST_ORDER, ENERGY_COSTS, TOOL_DEFS, TOOL_TIERS, TIER_NEXT, TOOL_ORDER, TOOL_FOR_ACTION, TANK_MAX_FOR, tankMaxFor, WATER_TANK_MAX, WATER_USE_COST, CLOCK_TICK, DUSK, STAMINA_REST_RATE, STAMINA_TRAIN_RATE, STAMINA_MAX };

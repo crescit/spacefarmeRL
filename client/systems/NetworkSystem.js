@@ -181,6 +181,8 @@ class NetworkSystem {
       this.room.onMessage('craft', (d) => routeReply('craft', d));
       this.room.onMessage('claimFestival', (d) => routeReply('claimFestival', d));
       this.room.onMessage('contact', (d) => routeReply('contact', d));
+      this.room.onMessage('descend', (d) => routeReply('descend', d));   // SF109 — the Mines
+      this.room.onMessage('ascend', (d) => routeReply('ascend', d));
 
       // Catch-all for any server type this registry does not enumerate
       // (future protocol types) — keeps live play quiet without shadowing

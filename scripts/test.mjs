@@ -78,6 +78,7 @@ const offline = [
   'tests/verify_cast_anywhere.mjs',
   'tests/verify_ship_flow.mjs',
   'tests/verify_planet_bodies.mjs',
+  'tests/verify_mines.mjs',
 ];
 const live = [
   'tests/verify_cooking_wire.mjs',

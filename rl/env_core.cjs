@@ -322,7 +322,9 @@ function toolArgsToNative(name, args = {}) {
     return { type: 'gift', npc: String(a.npc), item: String(a.item), quantity: Number(a.quantity ?? 1) };
   }
   if (name === 'talk') return { type: 'talk', npc: String(a.npc) };
-  if (name === 'mine') return { type: 'mine' };
+  if (name === 'mine') return a.rock ? { type: 'mine', rock: String(a.rock) } : { type: 'mine' };
+  if (name === 'descend') return { type: 'descend' };
+  if (name === 'ascend') return { type: 'ascend' };
   if (name === 'claim_festival') return { type: 'claimFestival' };
   return null; // introspection tools are handled by the caller
 }
@@ -363,7 +365,9 @@ const ACTION_DEFINITIONS = Object.freeze({
   buyAnimal: actionDefinition('Buy livestock at the species price.', { type: 'object', additionalProperties: false, properties: { species: { type: 'string', enum: SPECIES }, quantity: { type: 'integer', minimum: 1 } }, required: ['species', 'quantity'] }),
   feedAnimal: actionDefinition('Feed an owned species once today so every animal of that species produces tomorrow.', { type: 'object', additionalProperties: false, properties: { species: { type: 'string', enum: SPECIES } }, required: ['species'] }),
   fish: actionDefinition('Fish with the equipped rod at a real spot and time.', { type: 'object', additionalProperties: false, properties: { spot: { type: 'string', enum: FISH_SPOTS }, night: { type: 'boolean' } }, required: ['spot', 'night'] }),
-  mine: actionDefinition('Swing the equipped pickaxe once against the persistent vein.'),
+  mine: actionDefinition('Swing the equipped pickaxe once against the persistent vein, or (in the Mines) at one rock by its x-y cell.', { type: 'object', additionalProperties: false, properties: { rock: { type: 'string', pattern: '^[0-5]-[0-3]$' } } }),
+  descend: actionDefinition('Go down one Mines floor: allowed from the surface or once the current floor\'s ladder is revealed.'),
+  ascend: actionDefinition('Return from the Mines to the surface; the floor is cleared.'),
   cook: actionDefinition('Cook a named recipe, or omit recipe for the generic two-raw-item meal.', { type: 'object', additionalProperties: false, properties: { recipe: { type: 'string', enum: Object.keys(RECIPES) } } }),
   deposit: actionDefinition('Move owned inventory into chest storage.', { type: 'object', additionalProperties: false, properties: { item: { type: 'string' }, qty: { type: 'integer', minimum: 1 } }, required: ['item', 'qty'] }),
   withdraw: actionDefinition('Move an item from chest storage into inventory.', { type: 'object', additionalProperties: false, properties: { item: { type: 'string' }, qty: { type: 'integer', minimum: 1 } }, required: ['item', 'qty'] }),
@@ -391,7 +395,7 @@ const DEFAULT_REWARD = {
 };
 const clockedActions = new Set([
   'plant', 'water', 'harvest', 'till', 'sell', 'ship', 'forage', 'place', 'craft', 'order', 'buy', 'gift',
-  'talk', 'propose', 'buyAnimal', 'feedAnimal', 'fish', 'mine', 'cook',
+  'talk', 'propose', 'buyAnimal', 'feedAnimal', 'fish', 'mine', 'descend', 'cook',
   'deposit', 'withdraw', 'upgradeTool', 'equip', 'fillWater', 'claimFestival',
 ]);
 const ACTION_COSTS = Object.freeze(Object.fromEntries(ACTION_TYPES.map((type) => {
@@ -630,6 +634,8 @@ class FarmEnv {
       credits: p.credits, energy: p.energy, staminaMax: p.staminaMax || 100,
       day: st.day, time: st.time, season: st.season,
       mineHp: p.mineHp || 0, mineMax: p.mineMax || 0,
+      mineFloor: p.mineFloor || 0,
+      mineRocks: (() => { const out = {}; if (p.mineRocks && typeof p.mineRocks.forEach === 'function') p.mineRocks.forEach((v, k) => { out[k] = v; }); return out; })(),
       animals, animalsFedToday,
       talkedRheaToday: p.lastTalkDay.get('rhea') === st.day ? 1 : 0,
       isDay: st.isDay ? 1 : 0, festival: st.festival ? 1 : 0, festivalClaimed: st.festivalClaimed ? 1 : 0,
@@ -854,8 +860,15 @@ class FarmEnv {
         return ok
           ? `Your line tugs and goes slack${action && action.night ? ' in the night' : ' in the light'} — something silver joins your basket.`
           : `Nothing bites${action && action.night ? ' in the dark' : ''}; the water keeps its silence.`;
+      case 'descend':
+        return ok
+          ? `You climb down to floor ${after.mineFloor || 1}; twelve rocks sit in the lamp-light, and one of them hides the way deeper.`
+          : `The ladder down is still buried — break rocks on this floor until it shows.`;
+      case 'ascend':
+        return `You climb back into daylight; the floor below forgets you.`;
       case 'mine': {
         const gained = this._mineGain(before, after);
+        if (action && action.rock && !ok) return `There is no rock to break at ${action.rock}.`;
         if (gained) return `The vein cracks open — ${gained}! The rock, for a moment, hands you something.`;
         const hp = after.mineHp || 0, maxHp = after.mineMax || 0;
         return `The pick rings on stone${hp > 0 ? ` (${hp}/${maxHp} swings to break)` : ''}. The vein keeps its own schedule.`;
