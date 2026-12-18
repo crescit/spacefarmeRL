@@ -1017,7 +1017,8 @@ class PlanetScene extends Phaser.Scene {
     this.casting2 = false;
     this.mineHint = this.add.container(0, 0).setDepth(988);
     this.mineHint.add(this.add.rectangle(0, 10, 252, 24, 0x101a26, 0.88).setStrokeStyle(1, 0xd8a05a));
-    this.mineHint.add(this.add.text(0, 10, 'MINE the vein (A/SPACE · pickaxe)', { fontFamily: "system-ui,'Segoe UI'", fontSize: '12px', color: '#ffe9a0' }).setOrigin(0.5));
+    this._mineHintTxt = this.add.text(0, 10, 'MINE the vein (A/SPACE · pickaxe)', { fontFamily: "system-ui,'Segoe UI'", fontSize: '12px', color: '#ffe9a0' }).setOrigin(0.5);
+    this.mineHint.add(this._mineHintTxt);
     this.mineHint.setVisible(false);
 
     this.casting = false;
@@ -2780,7 +2781,9 @@ rations, and your name on the manifest.
     if (!this.mineHint) return;
     const px = this.playerSpr.x / T, py = this.playerSpr.y / T;
     const d = Math.hypot(px - this.mineX, py - this.mineY);
-    const near = d <= 4 && !this.casting2;
+    const near = d <= 4 && !this.casting2 && !this.inInterior;   // SF110 — never over the cave room
+    const label = d <= 1.6 ? 'ENTER the mines (A/SPACE · pickaxe)' : 'MINE the vein (A/SPACE · pickaxe)';
+    if (this._mineHintTxt && this._mineHintTxt.text !== label) this._mineHintTxt.setText(label);
     this.mineHint.setVisible(near).setPosition(this.playerSpr.x + this.worldX, this.playerSpr.y + this.worldY - 62).setAlpha(near ? 0.9 : 0);
   }
 
@@ -3001,6 +3004,20 @@ rations, and your name on the manifest.
         color: '#f2d9a2', stroke: '#061116', strokeThickness: 3,
       }).setOrigin(0.5));
     };
+    if (kind === 'mine') {
+      // SF110 — a dark cave: the shell tinted slate-dark, a FLOOR plate, and a
+      // layer the rocks are drawn into from the server's mineRocks map
+      // tint the shell only (wall + floor are the 5th/6th children): door, lamps and props stay lit
+      stage.addAt(this.add.rectangle(cx, cy, W, H, 0x3a3f4a, 0.72), 6);
+      room.floorText = this.add.text(cx - W / 2 + 14, cy - H / 2 + 12, 'FLOOR 1', {
+        fontFamily: "system-ui, 'Segoe UI', sans-serif", fontSize: '16px', fontStyle: 'bold',
+        color: '#f3bd67', stroke: '#10161f', strokeThickness: 4,
+      }).setOrigin(0, 0);
+      stage.add(room.floorText);
+      room.mineObjs = [];
+      room.mineSig = '';
+      return;
+    }
     if (kind === 'home') {
       // rug, bookcase, plant, table — the one room that gets a hearthome feel
       stage.add(this.add.image(cx, cy + 30, 'int.rug').setScale(1));
@@ -3120,6 +3137,8 @@ rations, and your name on the manifest.
     // they leaked into the interior void. Hide + restore on exit.
     this._worldOnlySprites = [this.mineRock, this.deepDrop];
     for (const s of this._worldOnlySprites) if (s) s.setVisible(false);
+    // SF110 — the world's floating tool hints stop updating indoors; hide them on the way in
+    for (const h of [this.mineHint, this.fishHint]) if (h) h.setVisible(false);
     room.stage.setVisible(true);
     // place player inside near the door
     this.intPlayer.setPosition(this.intDoor.x + 10, this.intDoor.y + 40);
@@ -3136,6 +3155,7 @@ rations, and your name on the manifest.
       tavern: 'Stardust Tavern — Rhea waves you in.',
       exchange: 'The Grand Exchange — trade terminals flicker.',
       ranch: 'The ranch barn — animals low softly.',
+      mine: 'The Mines — break rocks for ore; one hides the ladder down.',
     }[kind] || '';
   }
 
@@ -3151,7 +3171,8 @@ rations, and your name on the manifest.
       : this.intKind === 'tavern' ? 'talk_rhea'
       : this.intKind || 'sleep';
     const bld = BUILDINGS.find(b => b.action === act);
-    const door = bld ? bld.door : BUILDINGS[0].door;
+    // SF110 — leaving the Mines puts you back at the vein's mouth, one step south
+    const door = this.intKind === 'mine' ? { x: this.mineX, y: this.mineY + 1 } : (bld ? bld.door : BUILDINGS[0].door);
     this.playerSpr.setPosition(door.x * T + T / 2, door.y * T + T / 2);
     this.playerShadow.setPosition(this.playerSpr.x, this.playerSpr.y + 14);
     this.showToast('Back outside. The colony hums.');
@@ -3162,11 +3183,137 @@ rations, and your name on the manifest.
   enterHouse() { this.enterInterior('home'); }
   exitHouse() { this.exitInterior(); }
 
+  // SF110 — the interior point nearest the player within reach (60 px), or null
+  _nearestRoomPoint() {
+    if (!this.intPlayer) return null;
+    let best = null, bd = 60;
+    for (const pt of (this.intPoints || [])) {
+      const d = Math.hypot(this.intPlayer.x - pt.x, this.intPlayer.y - pt.y);
+      if (d < bd) { bd = d; best = pt; }
+    }
+    return best;
+  }
+
+  // ── SF110 — the Mines on screen ──
+  // The server owns the floor (mineFloor) and its rocks (mineRocks 'x-y' → kind);
+  // the cave room is a camera over them. Rock cells map to a 6x4 grid on the deck.
+  _mineCell(key) {
+    const [gx, gy] = key.split('-').map(Number);
+    const room = this.intRooms && this.intRooms.mine;
+    const cx = room ? room.cx : 0, cy = room ? room.cy : 0;
+    return { x: cx - 200 + gx * 64, y: cy - 40 + gy * 50 };
+  }
+
+  enterMines() {
+    const net = window.SpaceFarmer.net;
+    if (!net || !net.connected) { this.showToast('Offline — the mines are sealed.'); return; }
+    if (this._minesBusy) return;
+    this._minesBusy = true;
+    net.request('descend', {}).then((r) => {
+      this._minesBusy = false;
+      // already below (ladder not yet found): climb back down to the floor you left
+      if (!r || (!r.ok && r.reason !== 'ladder-hidden')) { this.showToast('The mine shaft will not open.'); return; }
+      if (this.audio) this.audio.sfx('door', { volume: 0.4 });
+      this.enterInterior('mine');
+      this._renderMineRocks(true);
+    });
+  }
+
+  _descendMines() {
+    const net = window.SpaceFarmer.net;
+    if (!net || !net.connected) return;
+    net.request('descend', {}).then((r) => {
+      if (!r || !r.ok) { this.showToast('The ladder is still buried — break more rocks.'); return; }
+      this.showToast(`Down to floor ${r.floor}.`);
+      this._renderMineRocks(true);
+    });
+  }
+
+  _ascendMines() {
+    const net = window.SpaceFarmer.net;
+    const leave = () => this.exitInterior();
+    if (!net || !net.connected) { leave(); return; }
+    net.request('ascend', {}).then(leave, leave);
+  }
+
+  _breakMineRock(key) {
+    const net = window.SpaceFarmer.net;
+    if (!net || !net.connected) return;
+    if (this.equipped !== 'pickaxe') { this.showToast('Equip the PICKAXE (4) to break rocks.'); return; }
+    net.request('mine', { rock: key }).then((r) => {
+      if (!r) return;
+      if (!r.ok) {
+        if (r.reason === 'low-energy') this.showToast('Too tired to swing. Sleep to recover energy.');
+        return;
+      }
+      const c = this._mineCell(key);
+      if (this.audio) { this.audio.sfx('pick_hit', { volume: 0.3 }); if (r.ladder || r.item !== 'asteroid-dust') this.audio.sfx('ore', { volume: 0.4 }); }
+      const info = itemInfo(r.item) || { label: r.item };
+      this.showToast(r.ladder ? `+1 ${info.label} — a LADDER! Press SPACE on it to go deeper.` : `+1 ${info.label}`);
+      if (!reducedMotion() && this.intStage) {
+        const ring = this.add.circle(c.x, c.y, 10, 0xf3bd67, 0.6);
+        this.intStage.add(ring);
+        this.tweens.add({ targets: ring, scale: 2.4, alpha: 0, duration: 320, onComplete: () => ring.destroy() });
+      }
+      this._renderMineRocks(true);
+    });
+  }
+
+  // (re)draw the current floor from the server's mineRocks; cheap no-op when unchanged
+  _renderMineRocks(force) {
+    const room = this.intRooms && this.intRooms.mine;
+    if (!room) return;
+    const net = window.SpaceFarmer.net;
+    const ps = net && net.getPlayerState && net.getPlayerState();
+    if (!ps) return;
+    const rocks = {};
+    if (ps.mineRocks && typeof ps.mineRocks.forEach === 'function') ps.mineRocks.forEach((v, k) => { rocks[k] = v; });
+    const floor = ps.mineFloor || 0;
+    const sig = floor + '|' + Object.keys(rocks).sort().map((k) => k + rocks[k]).join(',');
+    if (!force && sig === room.mineSig) return;
+    room.mineSig = sig;
+    room.floorText.setText(`FLOOR ${floor}`);
+    for (const o of room.mineObjs) o.destroy();
+    room.mineObjs = [];
+    // interaction points: keep the door, rebuild rocks + ladder
+    room.points = room.points.filter((pt) => !(typeof pt.action === 'string' && (pt.action.startsWith('rock:') || pt.action === 'descend')));
+    const ORE_ITEM = { copper: 'nickel-iron', iron: 'silicon-carbide', crystal: 'void-diamond' };
+    for (const [key, kind] of Object.entries(rocks)) {
+      const c = this._mineCell(key);
+      if (kind === 'ladder') {
+        const g = this.add.graphics();
+        g.fillStyle(0x10161f, 0.9).fillEllipse(c.x, c.y + 8, 44, 18);
+        g.lineStyle(3, 0xf3bd67, 1).lineBetween(c.x - 9, c.y - 16, c.x - 9, c.y + 10).lineBetween(c.x + 9, c.y - 16, c.x + 9, c.y + 10);
+        g.lineStyle(2, 0xf1e6c8, 1);
+        for (let ry = -12; ry <= 8; ry += 6) g.lineBetween(c.x - 9, c.y + ry, c.x + 9, c.y + ry);
+        room.stage.add(g); room.mineObjs.push(g);
+        room.points.push({ x: c.x, y: c.y, action: 'descend' });
+        continue;
+      }
+      const ore = ORE_ITEM[kind];
+      const rock = this.add.circle(c.x, c.y, 17, ore ? 0x2a2e36 : 0x8a8f98, 1).setStrokeStyle(2, ore ? 0x67e1cd : 0x5b616b, 0.8);
+      room.stage.add(rock); room.mineObjs.push(rock);
+      if (ore) {
+        const icon = this.add.image(c.x, c.y, tex(`item.${ore}`)).setScale(0.6);
+        room.stage.add(icon); room.mineObjs.push(icon);
+      }
+      room.points.push({ x: c.x, y: c.y, action: `rock:${key}` });
+    }
+    if (this.inInterior && this.intKind === 'mine') this.intPoints = room.points;
+    // the cave player draws over the rocks
+    if (room.player) room.stage.bringToTop(room.player);
+  }
+
   // dispatch an interior interaction point's action
   _roomAction(action) {
     if (!action) return;
+    if (action.startsWith('rock:')) { this._breakMineRock(action.slice(5)); return; }   // SF110
     switch (action) {
-      case 'exit': this.exitInterior(); break;
+      case 'exit':
+        if (this.intKind === 'mine') { this._ascendMines(); break; }   // SF110 — ascend, then leave
+        this.exitInterior();
+        break;
+      case 'descend': this._descendMines(); break;                     // SF110 — the revealed ladder
       case 'sleep': this.sleep(); break;
       case 'recipes': this.openRecipeBook(); break;
       case 'chest': this.openChest(); break;
@@ -3375,6 +3522,7 @@ rations, and your name on the manifest.
       return true;
     }
     if (e === 'pickaxe') {
+      if (Math.hypot(px - this.mineX, py - this.mineY) <= 1.6) { this.enterMines(); return true; }   // SF110
       if (Math.hypot(px - this.mineX, py - this.mineY) > 4) {
         const at = this._resolveInteractTarget();
         if (!at || at.kind !== 'tile') this.showToast('The ore vein is in the mine (south-west).');
@@ -3795,13 +3943,8 @@ rations, and your name on the manifest.
 
       // interact inside: route to the room's interaction points
       if (this._interactPressed()) {
-        const pts = this.intPoints || [];
-        for (const pt of pts) {
-          if (Math.hypot(this.intPlayer.x - pt.x, this.intPlayer.y - pt.y) < 60) {
-            this._roomAction(pt.action);
-            break;
-          }
-        }
+        const pt = this._nearestRoomPoint();   // SF110 — nearest point wins (mine rocks sit close)
+        if (pt) this._roomAction(pt.action);
       }
 
       // ── the room is alive: window light breathes, the plant sways, and a
@@ -4322,6 +4465,8 @@ rations, and your name on the manifest.
           // state.forage map (forageKey → item id). The browser is a camera:
           // spots appear, bob, and vanish with the room, never from local guesses.
           this._syncForageSprites(net.room.state.forage);
+          // SF110 — inside the Mines, the floor redraws from mineRocks on every sync
+          if (this.inInterior && this.intKind === 'mine') this._renderMineRocks();
         }
       }
     }
@@ -4816,11 +4961,8 @@ rations, and your name on the manifest.
   _resolveInteractTarget() {
     // interior interaction points (chest/stove/bed/counter/door/exit)
     if (this.inInterior && this.intPlayer) {
-      for (const pt of (this.intPoints || [])) {
-        if (Math.hypot(this.intPlayer.x - pt.x, this.intPlayer.y - pt.y) < 60) {
-          return { kind: 'room', label: `${this._roomPointLabel(pt.action)} at ${this._roomName()}`, x: pt.x, y: pt.y - 30, run: () => this._roomAction(pt.action) };
-        }
-      }
+      const pt = (this.intPoints || []).length ? this._nearestRoomPoint() : null;   // SF110 — nearest of intPoints
+      if (pt) return { kind: 'room', label: `${this._roomPointLabel(pt.action)} at ${this._roomName()}`, x: pt.x, y: pt.y - 30, run: () => this._roomAction(pt.action) };
     }
     const ptx = Math.floor(this.playerSpr.x / T);
     const pty = Math.floor(this.playerSpr.y / T);
@@ -4835,6 +4977,8 @@ rations, and your name on the manifest.
       const spot = cs === 'deep' ? 'deep drop' : cs === 'stardust' ? 'stardust shore' : null;
       if (spot) return { kind: 'fish', label: `Cast at the ${spot}`, x: this.playerSpr.x, y: this.playerSpr.y - 42, run: () => this._useEquippedTool() };
     } else if (this.equipped === 'pickaxe') {
+      // SF110 — right at the vein's mouth the pick takes you down into the Mines
+      if (Math.hypot(px - this.mineX, py - this.mineY) <= 1.6) return { kind: 'mines', label: 'Enter the mines', x: this.mineX * T, y: this.mineY * T - 22, run: () => this.enterMines() };
       if (Math.hypot(px - this.mineX, py - this.mineY) <= 4) return { kind: 'mine', label: 'Mine the asteroid vein', x: this.mineX * T, y: this.mineY * T - 22, run: () => this._useEquippedTool() };
     }
     // SF117 — a tool with real work on the tile under/ahead acts before any NPC
@@ -4932,11 +5076,14 @@ rations, and your name on the manifest.
 
   // SF20: human label for an interior interaction point's action
   _roomPointLabel(action) {
+    if (typeof action === 'string' && action.startsWith('rock:')) return 'Break the rock';   // SF110
+    if (action === 'descend') return 'Climb down the ladder';
+    if (action === 'exit' && this.intKind === 'mine') return 'Climb back up';
     const _roomToastFor = { exit: 'Leave the room', sleep: 'Sleep', recipes: 'Cook at the stove', chest: 'Open the chest', shop: 'Buy from the counter', exchange: 'Trade at the terminal', ranch: 'Visit the ranch stall', talk_rhea: 'Talk to Rhea', tv: 'Watch the colony forecast' }[action];
     return _roomToastFor || 'Interact';
   }
   _roomName() {
-    return { home: 'your dome', shop: 'Supply Depot', tavern: 'Stardust Tavern', exchange: 'Grand Exchange', ranch: 'ranch barn', barracks: 'barracks' }[this.intKind] || 'the room';
+    return { mine: 'the Mines', home: 'your dome', shop: 'Supply Depot', tavern: 'Stardust Tavern', exchange: 'Grand Exchange', ranch: 'ranch barn', barracks: 'barracks' }[this.intKind] || 'the room';
   }
   // SF20: human label for a farm tile state
   _tileActionLabel(s) {
