@@ -324,18 +324,18 @@ if (await walkTo(PLANET, 8 * 32 + 16, 18 * 32 + 16, 'below the farm fence (colum
   const stopped = await pos(PLANET);
   check('fence: holding W below the bottom fence stops at it', stopped[1] >= 16 * 32, `y ${Math.round(stopped[1])} (fence row 15 ends at ${16 * 32})`);
 }
-// in through the south gate (column 12), then to map (8,11): inside the plot, no debris
-if (!await walkPath(PLANET, [[12 * 32 + 16, 18 * 32 + 16], [12 * 32 + 16, 11 * 32 + 16], [8 * 32 + 16, 11 * 32 + 16]], 'farm plot (through the south gate)')) await done();
+// in through the south gate (column 12) to map (12,14) = server (4,7): inside the plot, no debris
+if (!await walkPath(PLANET, [[12 * 32 + 16, 18 * 32 + 16], [12 * 32 + 16, 14 * 32 + 16]], 'farm plot (through the south gate)')) await done();
 await keyUntil('Digit2', `${P}.equipped === 'hoe'`);
 const underfoot = () => evl(`(() => { const s = ${P}; const t = s._resolveInteractTarget();
   const tx = Math.floor(s.playerSpr.x / 32), ty = Math.floor(s.playerSpr.y / 32);
   return { kind: t && t.kind, label: t && t.label, srv: SpaceFarmerFarmGrid.toServer(tx, ty) }; })()`);
 // A wandering NPC next to the player takes SPACE (SF117): wait for them to pass, else move along the plot.
 let swung = await underfoot();
-for (const ty of [9, 12, 11, 9]) {
+for (const ty of [13, 12, 10, 13]) {   // server (4,6) (4,5) (4,3): clear of the debris pattern
   for (const end = Date.now() + 8000; swung.kind !== 'tile' && Date.now() < end;) { await sleep(300); swung = await underfoot(); }
   if (swung.kind === 'tile') break;
-  await walkTo(PLANET, 8 * 32 + 16, ty * 32 + 16, `farm plot, row ${ty} (an NPC was in the way)`);
+  await walkTo(PLANET, 12 * 32 + 16, ty * 32 + 16, `farm plot, row ${ty} (an NPC was in the way)`);
   swung = await underfoot();
 }
 check('farm: the plot tile underfoot offers to till', swung.kind === 'tile' && !!swung.srv, JSON.stringify(swung));

@@ -21,8 +21,9 @@ const check = (name, ok, detail = '') => {
 const farmGrid = require2(path.join(root, 'shared/farmGrid.js'));
 check('shared/farmGrid.js loads as CommonJS/UMD', typeof farmGrid.toServer === 'function' && typeof farmGrid.toMap === 'function');
 check('FARM_SIZE is 8 (the server grid)', farmGrid.FARM_SIZE === 8, String(farmGrid.FARM_SIZE));
-check('FARM_ORIGIN is {x:4,y:4} (map tile of server tile 0,0)',
-  farmGrid.FARM_ORIGIN && farmGrid.FARM_ORIGIN.x === 4 && farmGrid.FARM_ORIGIN.y === 4,
+// the plot moved off the barn (map 4-7, 4-7) and inside the solid farm fence (SF122)
+check('FARM_ORIGIN is {x:8,y:7} (map tile of server tile 0,0)',
+  farmGrid.FARM_ORIGIN && farmGrid.FARM_ORIGIN.x === 8 && farmGrid.FARM_ORIGIN.y === 7,
   JSON.stringify(farmGrid.FARM_ORIGIN));
 
 // ── 2. Round trip: all 64 server tiles map out and back unchanged ──
@@ -30,28 +31,29 @@ let rtBad = 0, ids = 0;
 for (let sy = 0; sy < farmGrid.FARM_SIZE; sy++) {
   for (let sx = 0; sx < farmGrid.FARM_SIZE; sx++) {
     const m = farmGrid.toMap(sx, sy);
-    if (m.x !== sx + 4 || m.y !== sy + 4) rtBad++;
+    if (m.x !== sx + 8 || m.y !== sy + 7) rtBad++;
     const s = farmGrid.toServer(m.x, m.y);
     if (!s || s.x !== sx || s.y !== sy) rtBad++;
     ids++;
   }
 }
 check('toMap/toServer round-trip for all 64 tiles', rtBad === 0, `${ids} tiles, ${rtBad} mismatches`);
-check('server tile 0,0 ↔ map tile 4,4',
-  (() => { const m = farmGrid.toMap(0, 0); const s = farmGrid.toServer(4, 4); return m.x === 4 && m.y === 4 && s.x === 0 && s.y === 0; })());
-check('server tile 7,7 ↔ map tile 11,11',
-  (() => { const m = farmGrid.toMap(7, 7); const s = farmGrid.toServer(11, 11); return m.x === 11 && m.y === 11 && s.x === 7 && s.y === 7; })());
+check('server tile 0,0 ↔ map tile 8,7',
+  (() => { const m = farmGrid.toMap(0, 0); const s = farmGrid.toServer(8, 7); return m.x === 8 && m.y === 7 && s.x === 0 && s.y === 0; })());
+check('server tile 7,7 ↔ map tile 15,14',
+  (() => { const m = farmGrid.toMap(7, 7); const s = farmGrid.toServer(15, 14); return m.x === 15 && m.y === 14 && s.x === 7 && s.y === 7; })());
 
 // ── 3. Outside the plot → null (locked soil, forest, lake are unnameable) ──
 const outside = [
-  [3, 4], [4, 3], [12, 4], [4, 12],   // one step past each edge of the plot
+  [7, 7], [8, 6], [16, 7], [8, 15],   // one step past each edge of the plot
+  [4, 4], [5, 5],                     // under the barn: no longer part of the plot
   [0, 0], [20, 8], [27, 22],          // far soil, deep field, lake shore
   [-1, 4], [4, -1], [64, 48],         // out of the map entirely
 ];
 const outsideBad = outside.filter(([x, y]) => farmGrid.toServer(x, y) !== null);
 check('toServer returns null outside the 8x8 plot', outsideBad.length === 0,
   outsideBad.length ? `map tiles still resolving: ${JSON.stringify(outsideBad)}` : `${outside.length} probes → null`);
-const edgeInside = [[4, 4], [11, 4], [4, 11], [11, 11]];
+const edgeInside = [[8, 7], [15, 7], [8, 14], [15, 14]];
 check('the plot edges still resolve', edgeInside.every(([x, y]) => farmGrid.toServer(x, y) !== null));
 
 // ── 4. Every farm send in PlanetScene goes through the bridge ──

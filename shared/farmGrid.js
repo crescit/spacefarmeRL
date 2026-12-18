@@ -19,7 +19,7 @@
   'use strict';
 
   // The 8x8 plot's top-left corner in MAP coordinates: map (4,4) is server (0,0).
-  const FARM_ORIGIN = { x: 4, y: 4 };
+  const FARM_ORIGIN = { x: 8, y: 7 };   // clear of the barn (map 4-7, 4-7) and the farm fence edges
   const FARM_SIZE = 8;
 
   // Map tile → server tile. Returns { x, y } (0-7) when the map tile lies
