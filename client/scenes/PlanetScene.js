@@ -45,6 +45,14 @@ if (!farmGridMod) {
   farmGridMod = createRequire(import.meta.url)('../../shared/farmGrid.js');
 }
 const { FARM_SIZE: _farmSize, toServer: toServerTile, toMap: toMapTile } = farmGridMod;
+// SF112 — skills (shared/skills.js), same dual-load as the weather service: the browser reads
+// window.SpaceFarmerSkills from index.html's <script>, Node tests use createRequire.
+let skillsMod = globalThis.SpaceFarmerSkills;
+if (!skillsMod) {
+  const { createRequire } = await import('node:module');
+  skillsMod = createRequire(import.meta.url)('../../shared/skills.js');
+}
+const { SKILLS, progressFor, perkText } = skillsMod;
 // SF97 — forage on screen: the shared forage service provides forageKey, the
 // stable id ('forage-<day>-<x>-<y>') the room's state.forage map is keyed by.
 // Dual-load, browser-safe: index.html does not load shared/forage.js as a
@@ -2176,6 +2184,9 @@ rations, and your name on the manifest.
     this._pendingSummary = null;
     window.SpaceFarmer.onMilestone = (d) => this._queueMilestone(d);
     window.SpaceFarmer.onDaySummary = (d) => { this._pendingSummary = d; };
+    // SF112 — a crossed skill level arrives as a 'levelUp' message and on the action's reply
+    window.SpaceFarmer.onLevelUp = (d) => this._onLevelUp(d);
+    window.SpaceFarmer.onActionReply = (t, d) => { if (d && d.levelUp) this._onLevelUp(d.levelUp); };
     // SF62 — the season's-end reckoning arrives with the daySummary (the server
     // sends both on the day the calendar rolls into a new season). The banner
     // runs first; the reckoning follows once the banner's fade completes.
@@ -2232,6 +2243,7 @@ rations, and your name on the manifest.
   _showDaySummary(d) {
     this._pendingSummary = null;
     if (!d || !d.ledger) return;
+    this._summaryUntil = this.time.now + 5000;   // SF112 — level-up banners queue behind the card
     const led = d.ledger;
     const bits = [];
     if (led.harvested) bits.push(`🌾 ${led.harvested} harvested`);
@@ -2268,6 +2280,84 @@ rations, and your name on the manifest.
     this.tweens.add({ targets: rumorLine, alpha: 0, duration: 800, delay: 4300, onComplete: () => rumorLine.destroy() });
     this.tweens.add({ targets: card, alpha: 1, duration: 400 });
     this.tweens.add({ targets: card, alpha: 0, duration: 800, delay: 4200, onComplete: () => card.destroy() });
+  }
+
+  // ── SF112 — level-up banner: 'FARMING LEVEL 3', amber, 2.2 s, a small star
+  //    burst unless reduced motion; queued after the day summary if one shows.
+  //    The same level can arrive twice (message + reply): show it once.
+  _onLevelUp(d) {
+    if (!d || !d.skill || !d.level) return;
+    if (!this._levelsShown) this._levelsShown = new Set();
+    const key = `${d.skill}:${d.level}`;
+    if (this._levelsShown.has(key)) return;
+    this._levelsShown.add(key);
+    const wait = this._pendingSummary ? 5600 : Math.max(0, (this._summaryUntil || 0) - this.time.now);
+    if (wait > 0) this.time.delayedCall(wait + 200, () => this._levelUpBanner(d));
+    else this._levelUpBanner(d);
+    if (this.showingBackpack && this._backpackTab === 'skills') this._renderBackpack();
+  }
+
+  _levelUpBanner(d) {
+    const { width, height } = this.game.config;
+    const cx = width / 2, cy = height / 2 - 70;
+    const head = this.add.text(cx, cy, `${String(d.skill).toUpperCase()} LEVEL ${d.level}`, {
+      fontFamily: "system-ui, 'Segoe UI', sans-serif", fontSize: '26px', fontStyle: 'bold',
+      color: '#f3bd67', stroke: '#10161f', strokeThickness: 6,
+    }).setOrigin(0.5).setDepth(1150).setScrollFactor(0);
+    const parts = [head];
+    if (d.level === 5) {
+      parts.push(this.add.text(cx, cy + 28, perkText(d.skill), {
+        fontFamily: "system-ui, 'Segoe UI', sans-serif", fontSize: '13px', color: '#f1e6c8', stroke: '#10161f', strokeThickness: 4,
+      }).setOrigin(0.5).setDepth(1150).setScrollFactor(0));
+    }
+    if (!reducedMotion()) {
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const star = this.add.star(cx, cy, 5, 3, 7, 0xf3bd67, 1).setDepth(1149).setScrollFactor(0);
+        this.tweens.add({ targets: star, x: cx + Math.cos(a) * 90, y: cy + Math.sin(a) * 40, alpha: 0, angle: 90, duration: 700, ease: 'Quad.out', onComplete: () => star.destroy() });
+      }
+      head.setScale(0.7);
+      this.tweens.add({ targets: head, scale: 1, duration: 240, ease: 'Back.out' });
+    }
+    if (this.audio) this.audio.sfx('star');
+    this.time.delayedCall(2200, () => {
+      if (reducedMotion()) { parts.forEach((o) => o.destroy()); return; }
+      this.tweens.add({ targets: parts, alpha: 0, duration: 300, onComplete: () => parts.forEach((o) => o.destroy()) });
+    });
+  }
+
+  // SF112 — the Skills tab: four rows (icon, level, xp bar to the next level, perk)
+  _renderSkillsTab(f) {
+    const net = window.SpaceFarmer.net;
+    const ps = net && net.getPlayerState && net.getPlayerState();
+    const xpOf = (sk) => (ps && ps.skillXp && typeof ps.skillXp.get === 'function' ? ps.skillXp.get(sk) : 0) || 0;
+    const icons = { farming: 'item.hoe', fishing: 'item.rod', mining: 'item.pickaxe', foraging: 'item.flowers' };
+    SKILLS.forEach((sk, i) => {
+      const y = -100 + i * 80;
+      const xp = xpOf(sk);
+      const pr = progressFor(xp);
+      const row = this.add.rectangle(0, y, 420, 68, 0x0d1624, 0.96).setStrokeStyle(1, 0x2c3c50);
+      const icon = this.add.image(-178, y, tex(icons[sk])).setScale(0.8);
+      const name = this.add.text(-146, y - 26, `${sk.toUpperCase()}  ·  LEVEL ${pr.level}`, {
+        ...f, fontSize: '13px', color: '#9dffec', fontStyle: 'bold',
+      }).setOrigin(0, 0);
+      const barBg = this.add.rectangle(-146, y, 250, 8, 0x132432, 1).setOrigin(0, 0.5).setStrokeStyle(1, 0x2c3c50);
+      const bar = this.add.rectangle(-146, y, Math.max(2, 250 * pr.frac), 8, 0x67e1cd, 1).setOrigin(0, 0.5);
+      const xpTxt = this.add.text(114, y, pr.next ? `${xp} / ${pr.next} xp` : 'MAX', {
+        ...f, fontSize: '10px', color: '#f7d698',
+      }).setOrigin(0, 0.5);
+      const perk = this.add.text(-146, y + 10, perkText(sk) + (pr.level >= 5 ? '  ✓' : ''), {
+        ...f, fontSize: '10px', color: pr.level >= 5 ? '#f3bd67' : '#a9d9d0',
+      }).setOrigin(0, 0);
+      const parts = [row, icon, name, barBg, bar, xpTxt, perk];
+      this.backpackPanel.add(parts);
+      this._backpackDynamic.push(...parts);
+    });
+    const hint = this.add.text(0, 222, 'HARVEST · FISH · BREAK ROCKS · FORAGE — EACH EARNS ITS SKILL XP', {
+      ...f, fontSize: '10px', color: '#a9d9d0',
+    }).setOrigin(0.5, 0);
+    this.backpackPanel.add(hint);
+    this._backpackDynamic.push(hint);
   }
 
   _confirmNewGamePlus() {
@@ -6364,11 +6454,12 @@ rations, and your name on the manifest.
       { id: 'fish',  label: 'Fish' },
       { id: 'ore',   label: 'Ore' },
       { id: 'goods', label: 'Goods' },
+      { id: 'skills', label: 'Skills' },   // SF112
     ];
     tabs.forEach((tab, i) => {
-      const tx = (i - 2) * 92;
+      const tx = (i - (tabs.length - 1) / 2) * 76;
       const active = activeTab === tab.id;
-      const rect = this.add.rectangle(tx, tabY, 86, 26, active ? 0x244154 : 0x132432, 0.98)
+      const rect = this.add.rectangle(tx, tabY, 70, 26, active ? 0x244154 : 0x132432, 0.98)
         .setStrokeStyle(active ? 1.6 : 1, active ? 0x67e1cd : 0x2c3c50)
         .setInteractive({ useHandCursor: true });
       rect.on('pointerdown', () => { this._backpackTab = tab.id; this._renderBackpack(); });
@@ -6378,6 +6469,15 @@ rations, and your name on the manifest.
       this.backpackPanel.add([rect, label]);
       this._backpackDynamic.push(rect, label);
     });
+
+    // SF112 — the Skills tab replaces the pin strip + grid with the four skill rows
+    if (activeTab === 'skills') {
+      this._backpackLayout = { slots: [], width: 0, height: 0 };
+      this._backpackPinSlots = [];
+      this._renderSkillsTab(f);
+      this.backpackPanel.list.forEach((o) => o.setScrollFactor(0));
+      return;
+    }
 
     // ── SF106 — hotbar pin strip: the five item slots the pack can pin into
     //    (hotbar 6-10). A dragged item dropped here joins the pin order. ──

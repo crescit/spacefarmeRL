@@ -81,6 +81,7 @@ const offline = [
   'tests/verify_mines.mjs',
   'tests/verify_mines_wired.mjs',
   'tests/verify_skills.mjs',
+  'tests/verify_skills_wired.mjs',
 ];
 const live = [
   'tests/verify_cooking_wire.mjs',

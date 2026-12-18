@@ -14,7 +14,7 @@ const num = (re) => Number((src.match(re) || [])[1]);
 const render = body('  _renderBackpack() {', '  _packHover(slot, pointer) {');
 check('every rendered pack child is pinned to the screen (scrollFactor 0, children included)',
   render.includes('this.backpackPanel.list.forEach((o) => o.setScrollFactor(0));')
-  && render.lastIndexOf('this.backpackPanel.add(') < render.indexOf('this.backpackPanel.list.forEach((o) => o.setScrollFactor(0));'));
+  && render.lastIndexOf('this.backpackPanel.add(') < render.lastIndexOf('this.backpackPanel.list.forEach((o) => o.setScrollFactor(0));'));   // SF112: the Skills branch pins its own rows too
 
 const hover = body('  _packHover(slot, pointer) {', '  _makePackFloat(');
 check('hover declares its label once (no shadowed const that throws)', (hover.match(/const text\b/g) || []).length === 1);
